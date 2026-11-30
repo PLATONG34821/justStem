@@ -202,3 +202,22 @@ target_compile_definitions(juststem_uitest PRIVATE
     JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="justStem" JucePlugin_Build_Standalone=0)
 target_link_libraries(juststem_uitest PRIVATE juststem_fonts juce::juce_recommended_config_flags)
 juststem_copy_runtime(juststem_uitest)
+
+# juststem_host_test: DAW checks against the INSTALLED plug-ins (VST3 + AU) through JUCE's real plug-in hosting.
+juce_add_console_app(juststem_host_test PRODUCT_NAME "juststem_host_test")
+target_sources(juststem_host_test PRIVATE tools/host_test.cpp)
+target_compile_definitions(juststem_host_test PRIVATE
+    HOST_TEST_PLUGIN="justStem"
+    HOST_TEST_AU_ID="AudioUnit:Effects/aufx,Ctst,Cvtl"
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>)
+target_link_libraries(juststem_host_test PRIVATE
+    juce::juce_audio_processors
+    juce::juce_gui_basics
+    juce::juce_recommended_config_flags)
+if(APPLE)
+    target_link_libraries(juststem_host_test PRIVATE "-framework CoreAudioKit") # AU generic views
+endif()
