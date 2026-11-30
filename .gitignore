@@ -2,6 +2,19 @@
 /build/
 /cmake-build-*/
 
+# Local data (training sets, test audio)
+/data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
 # Model files and test audio (models are downloaded at runtime; see README)
 /models/*.onnx
 /models/*.bin
@@ -11,12 +24,3 @@
 /models/*.wav
 /models/*.flac
 /models/*.m4a
-
-# Python
-.venv/
-__pycache__/
-
-# OS / editors
-.DS_Store
-.idea/
-.vscode/
