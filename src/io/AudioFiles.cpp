@@ -1,12 +1,12 @@
 #include "AudioFiles.h"
-#include "M4aDecoder.h"
 #include "../core/Resampler.h"
+#include "M4aDecoder.h"
 
 #include <algorithm>
-#include <cmath>
-#include <stdexcept>
 #include <cctype>
+#include <cmath>
 #include <cstring>
+#include <stdexcept>
 
 namespace juststem
 {
@@ -16,7 +16,8 @@ namespace
 juce::AudioFormatManager& formats()
 {
     static juce::AudioFormatManager fm;
-    static const bool registered = [] {
+    static const bool registered = []
+    {
         fm.registerFormat (new juce::WavAudioFormat(), true);
         fm.registerFormat (new juce::AiffAudioFormat(), false);
         fm.registerFormat (new juce::FlacAudioFormat(), false);
@@ -33,30 +34,31 @@ juce::AudioFormatManager& formats()
 std::pair<int, int> mp3EncoderDelay (const juce::File& file)
 {
     juce::FileInputStream in (file);
-    if (! in.openedOk()) return { -1, -1 };
+    if (!in.openedOk()) return { -1, -1 };
 
     // Skip any leading ID3v2 tags first (album art often exceeds 64 KB).
     for (;;)
     {
         const auto pos = in.getPosition();
-        unsigned char hdr[10] {};
-        if (in.read (hdr, 10) != 10 || std::memcmp (hdr, "ID3", 3) != 0
-            || ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80) != 0)
+        unsigned char hdr[10]{};
+        if (in.read (hdr, 10) != 10 || std::memcmp (hdr, "ID3", 3) != 0 ||
+            ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80) != 0)
         {
             in.setPosition (pos);
             break;
         }
-        const juce::int64 tagSize = ((juce::int64) hdr[6] << 21) | ((juce::int64) hdr[7] << 14)
-                                  | ((juce::int64) hdr[8] << 7) | (juce::int64) hdr[9];
+        const juce::int64 tagSize = ((juce::int64) hdr[6] << 21) | ((juce::int64) hdr[7] << 14) |
+                                    ((juce::int64) hdr[8] << 7) | (juce::int64) hdr[9];
         const juce::int64 footer = (hdr[5] & 0x10) != 0 ? 10 : 0;
-        if (! in.setPosition (pos + 10 + tagSize + footer)) return { -1, -1 };
+        if (!in.setPosition (pos + 10 + tagSize + footer)) return { -1, -1 };
     }
 
     juce::MemoryBlock head;
     in.readIntoMemoryBlock (head, 4096);
     const auto* d = static_cast<const unsigned char*> (head.getData());
     const std::size_t size = head.getSize();
-    auto u32 = [&] (std::size_t at) { return (juce::uint32) d[at] << 24 | (juce::uint32) d[at + 1] << 16 | (juce::uint32) d[at + 2] << 8 | d[at + 3]; };
+    auto u32 = [&] (std::size_t at)
+    { return (juce::uint32) d[at] << 24 | (juce::uint32) d[at + 1] << 16 | (juce::uint32) d[at + 2] << 8 | d[at + 3]; };
 
     // The Xing / Info header sits inside the first frame, right after the side information.
     for (std::size_t at = 0; at + 8 <= size && at < 512; ++at)
@@ -70,7 +72,7 @@ std::pair<int, int> mp3EncoderDelay (const juce::File& file)
         if (flags & 0x8) tag += 4;   // quality
         // Then a 9-byte encoder name ("LAME3.100", "Lavc60.31", ...); delay and padding are
         // two 12-bit numbers at bytes 21-23 of the tag.
-        if (tag + 24 > size || ! std::isalpha (d[tag])) return { -1, -1 };
+        if (tag + 24 > size || !std::isalpha (d[tag])) return { -1, -1 };
         return { (d[tag + 21] << 4) | (d[tag + 22] >> 4), ((d[tag + 22] & 0x0f) << 8) | d[tag + 23] };
     }
     return { -1, -1 };
@@ -82,12 +84,14 @@ constexpr juce::int64 maxDecodedSamples = 500'000'000;
 DecodedAudio readWithJuce (const juce::File& file, double maxSeconds)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats().createReaderFor (file));
-    if (reader == nullptr) throw std::runtime_error ("Couldn't read \"" + file.getFileName().toStdString() + "\" as audio");
-    if (! std::isfinite (reader->sampleRate) || reader->sampleRate <= 0 || reader->lengthInSamples <= 0)
+    if (reader == nullptr)
+        throw std::runtime_error ("Couldn't read \"" + file.getFileName().toStdString() + "\" as audio");
+    if (!std::isfinite (reader->sampleRate) || reader->sampleRate <= 0 || reader->lengthInSamples <= 0)
         throw std::runtime_error ("The audio file is empty");
     if (reader->sampleRate < minAudioSampleRate || reader->sampleRate > maxAudioSampleRate)
         throw std::runtime_error ("Unsupported sample rate in \"" + file.getFileName().toStdString() + "\"");
-    if ((double) reader->lengthInSamples / reader->sampleRate > maxSeconds || reader->lengthInSamples > maxDecodedSamples)
+    if ((double) reader->lengthInSamples / reader->sampleRate > maxSeconds ||
+        reader->lengthInSamples > maxDecodedSamples)
         throw songTooLong (maxSeconds);
 
     const int n = (int) reader->lengthInSamples;
@@ -120,7 +124,8 @@ DecodedAudio readWithJuce (const juce::File& file, double maxSeconds)
 
 std::runtime_error songTooLong (double maxSeconds)
 {
-    return std::runtime_error ("Songs longer than " + std::to_string ((int) (maxSeconds / 60)) + " minutes aren't supported");
+    return std::runtime_error ("Songs longer than " + std::to_string ((int) (maxSeconds / 60)) +
+                               " minutes aren't supported");
 }
 
 juce::String supportedAudioWildcards() { return formats().getWildcardForAllFormats() + ";*.m4a;*.mp4;*.m4b"; }
@@ -132,11 +137,11 @@ juce::String describeAudioFile (const juce::File& file)
     if (reader == nullptr) return file.getFileExtension().trimCharactersAtStart (".").toUpperCase();
     const double rate = reader->sampleRate;
     const auto rateText = juce::String (rate / 1000.0, std::fmod (rate, 1000.0) == 0 ? 0 : 1) + " kHz";
-    const auto channels = reader->numChannels == 1 ? juce::String ("mono")
-                        : reader->numChannels == 2 ? juce::String ("stereo")
-                                                   : juce::String (reader->numChannels) + " channels";
+    const auto channels = reader->numChannels == 1   ? juce::String ("mono")
+                          : reader->numChannels == 2 ? juce::String ("stereo")
+                                                     : juce::String (reader->numChannels) + " channels";
     auto text = reader->getFormatName().upToFirstOccurrenceOf (" ", false, false) + ", " + rateText + ", " + channels;
-    if (! reader->usesFloatingPointData && reader->bitsPerSample > 0 && ! file.hasFileExtension ("mp3;ogg"))
+    if (!reader->usesFloatingPointData && reader->bitsPerSample > 0 && !file.hasFileExtension ("mp3;ogg"))
         text << ", " << (int) reader->bitsPerSample << "-bit";
     return text;
 }
@@ -144,20 +149,22 @@ juce::String describeAudioFile (const juce::File& file)
 StereoAudio loadAudioFile (const juce::File& file, double maxSeconds)
 {
     auto decoded = isMp4File (file) ? decodeM4a (file, maxSeconds) : readWithJuce (file, maxSeconds);
-    if (! std::isfinite (decoded.sampleRate) || decoded.sampleRate <= 0 || decoded.left.empty())
+    if (!std::isfinite (decoded.sampleRate) || decoded.sampleRate <= 0 || decoded.left.empty())
         throw std::runtime_error ("The audio file is empty");
     if (decoded.sampleRate < minAudioSampleRate || decoded.sampleRate > maxAudioSampleRate)
         throw std::runtime_error ("Unsupported sample rate in \"" + file.getFileName().toStdString() + "\"");
-    if ((double) decoded.left.size() / decoded.sampleRate > maxSeconds || decoded.left.size() > (std::size_t) maxDecodedSamples)
+    if ((double) decoded.left.size() / decoded.sampleRate > maxSeconds ||
+        decoded.left.size() > (std::size_t) maxDecodedSamples)
         throw songTooLong (maxSeconds);
 
     // 32-bit float bounces can carry NaN/Inf samples, which would poison resampling, FFTs and scaling.
-    for (float& v : decoded.left) if (! std::isfinite (v)) v = 0.0f;
-    for (float& v : decoded.right) if (! std::isfinite (v)) v = 0.0f;
+    for (float& v : decoded.left)
+        if (!std::isfinite (v)) v = 0.0f;
+    for (float& v : decoded.right)
+        if (!std::isfinite (v)) v = 0.0f;
 
     const int inRate = (int) std::lround (decoded.sampleRate);
-    if (inRate != sampleRate)
-        resampleStereo (decoded.left, decoded.right, inRate, sampleRate);
+    if (inRate != sampleRate) resampleStereo (decoded.left, decoded.right, inRate, sampleRate);
     return { std::move (decoded.left), std::move (decoded.right) };
 }
 
@@ -169,31 +176,33 @@ bool writeWith (juce::AudioFormat& format, const juce::File& file, const StereoA
     file.deleteFile();
     std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
     if (stream == nullptr) throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
-    auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions {}
+    auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions{}
                                                       .withSampleRate (sampleRate)
                                                       .withNumChannels (2)
                                                       .withBitsPerSample (bitsPerSample));
-    if (writer == nullptr) throw std::runtime_error ("Can't create a " + format.getFormatName().toStdString() + " writer");
+    if (writer == nullptr)
+        throw std::runtime_error ("Can't create a " + format.getFormatName().toStdString() + " writer");
     constexpr std::size_t chunk = 65536;
     const std::size_t total = std::min (audio.left.size(), audio.right.size());
     for (std::size_t done = 0; done < total; done += chunk)
     {
-        if (shouldContinue && ! shouldContinue())
+        if (shouldContinue && !shouldContinue())
         {
             writer.reset();
             file.deleteFile();
             return false;
         }
         const int n = (int) std::min (chunk, total - done);
-        const float* channels[] { audio.left.data() + done, audio.right.data() + done };
-        if (! writer->writeFromFloatArrays (channels, 2, n))
+        const float* channels[]{ audio.left.data() + done, audio.right.data() + done };
+        if (!writer->writeFromFloatArrays (channels, 2, n))
             throw std::runtime_error ("Error while writing " + file.getFullPathName().toStdString());
     }
     return true;
 }
 } // namespace
 
-bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSample, const std::function<bool()>& shouldContinue)
+bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSample,
+               const std::function<bool()>& shouldContinue)
 {
     juce::WavAudioFormat wav;
     return writeWith (wav, file, audio, bitsPerSample, shouldContinue);
@@ -214,15 +223,16 @@ void writeMidiFile (const juce::File& file, const juce::MidiFile& midi)
 {
     file.deleteFile();
     juce::FileOutputStream out (file);
-    if (! out.openedOk() || ! midi.writeTo (out) || (out.flush(), out.getStatus().failed()))
+    if (!out.openedOk() || !midi.writeTo (out) || (out.flush(), out.getStatus().failed()))
         throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
 }
 } // namespace
 
-void writeMidi (const juce::File& file, const Transcription& notes, double bpm, const juce::String& trackName, int program)
+void writeMidi (const juce::File& file, const Transcription& notes, double bpm, const juce::String& trackName,
+                int program)
 {
     constexpr int ticksPerQuarter = 960;
-    if (! (bpm > 0)) bpm = 120;
+    if (!(bpm > 0)) bpm = 120;
     const double ticksPerSecond = bpm / 60.0 * ticksPerQuarter;
     auto ticks = [&] (double seconds) { return std::round (seconds * ticksPerSecond); };
 
@@ -257,7 +267,8 @@ void writeTransposedMidi (const juce::File& from, const juce::File& to, int semi
 {
     juce::FileInputStream in (from);
     juce::MidiFile midi;
-    if (! in.openedOk() || ! midi.readFrom (in)) throw std::runtime_error ("Can't read " + from.getFullPathName().toStdString());
+    if (!in.openedOk() || !midi.readFrom (in))
+        throw std::runtime_error ("Can't read " + from.getFullPathName().toStdString());
     juce::MidiFile shifted;
     shifted.setTicksPerQuarterNote (midi.getTimeFormat());
     for (int t = 0; t < midi.getNumTracks(); ++t)

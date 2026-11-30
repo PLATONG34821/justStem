@@ -28,7 +28,7 @@ private:
     IconButton playButton;
     bool showsPause = false; // playButton's icon
     juce::Slider position;
-    juce::ToggleButton followHost { "Follow DAW" };
+    juce::ToggleButton followHost{ "Follow DAW" };
     juce::Rectangle<int> timeArea;
 };
 } // namespace juststem::ui

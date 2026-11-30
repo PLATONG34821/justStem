@@ -8,7 +8,7 @@ namespace juststem
 {
 struct PitchShifter::Impl
 {
-    signalsmith::stretch::SignalsmithStretch<float> stretch { 42 }; // fixed seed: the same input gives the same output
+    signalsmith::stretch::SignalsmithStretch<float> stretch{ 42 }; // fixed seed: the same input gives the same output
 };
 
 PitchShifter::PitchShifter() : impl (std::make_unique<Impl>()) {}
@@ -28,12 +28,10 @@ void PitchShifter::prepare (int channels, double rate, int maxBlock)
 void PitchShifter::setSemitones (float semitones) { impl->stretch.setTransposeSemitones (semitones); }
 void PitchShifter::reset() { impl->stretch.reset(); }
 
-void PitchShifter::process (const float* const* in, float* const* out, int n)
-{
-    impl->stretch.process (in, n, out, n);
-}
+void PitchShifter::process (const float* const* in, float* const* out, int n) { impl->stretch.process (in, n, out, n); }
 
-StereoAudio pitchShift (const StereoAudio& audio, float semitones, int rate, const std::function<bool (double)>& progress)
+StereoAudio pitchShift (const StereoAudio& audio, float semitones, int rate,
+                        const std::function<bool (double)>& progress)
 {
     constexpr int block = 4096;
     PitchShifter shifter;
@@ -55,8 +53,8 @@ StereoAudio pitchShift (const StereoAudio& audio, float semitones, int rate, con
             inL[(size_t) i] = k < n ? audio.left[k] : 0.0f;
             inR[(size_t) i] = k < n ? audio.right[k] : 0.0f;
         }
-        const float* ins[] { inL.data(), inR.data() };
-        float* outs[] { outL.data(), outR.data() };
+        const float* ins[]{ inL.data(), inR.data() };
+        float* outs[]{ outL.data(), outR.data() };
         shifter.process (ins, outs, count);
         for (int i = 0; i < count; ++i)
         {
@@ -65,7 +63,7 @@ StereoAudio pitchShift (const StereoAudio& audio, float semitones, int rate, con
             result.left[k - delay] = outL[(size_t) i];
             result.right[k - delay] = outR[(size_t) i];
         }
-        if (progress && ! progress ((double) (done + (size_t) count) / (double) (n + delay))) return {};
+        if (progress && !progress ((double) (done + (size_t) count) / (double) (n + delay))) return {};
     }
     return result;
 }

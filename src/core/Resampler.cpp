@@ -62,7 +62,8 @@ struct PolyphaseFilter
                 table[(std::size_t) (p * taps + j)] = (float) (2 * cutoff * sinc * kaiser);
                 sum += 2 * cutoff * sinc * kaiser;
             }
-            for (int j = 0; j < taps; ++j) table[(std::size_t) (p * taps + j)] /= (float) sum;
+            for (int j = 0; j < taps; ++j)
+                table[(std::size_t) (p * taps + j)] /= (float) sum;
         }
     }
 
@@ -93,7 +94,8 @@ struct PolyphaseFilter
                     a3 += x[j + 3] * h[j + 3];
                 }
                 acc = (a0 + a1) + (a2 + a3);
-                for (; j < taps; ++j) acc += x[j] * h[j];
+                for (; j < taps; ++j)
+                    acc += x[j] * h[j];
             }
             else // near the edges: samples outside the signal count as silence
                 for (int j = 0; j < taps; ++j)

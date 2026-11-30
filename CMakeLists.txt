@@ -16,6 +16,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 if(WIN32)
     add_compile_definitions(NOMINMAX)
 endif()
+if(MSVC)
+    add_compile_options(/utf-8) # sources are UTF-8 (the UI's symbols); MSVC otherwise reads them as the system code page
+endif()
 
 # Export only the plug-in entry points (JUCE marks them explicitly). Without this the binary exports thousands
 # of JUCE symbols, and in a JUCE-based host (or next to other JUCE plug-ins) dyld can bind them to the other
@@ -92,7 +95,7 @@ if(APPLE)
     target_link_libraries(juststem_core PUBLIC "-framework CoreML" "-framework Foundation")
 endif()
 if(MSVC)
-    target_compile_options(juststem_core PRIVATE /W4 /utf-8 /bigobj) # bigobj: Signalsmith templates
+    target_compile_options(juststem_core PRIVATE /W4 /bigobj) # bigobj: Signalsmith templates
 else()
     target_compile_options(juststem_core PRIVATE -Wall -Wextra)
 endif()
@@ -117,6 +120,7 @@ set(JUSTSTEM_PLUGIN_SOURCES
     src/plugin/ui/SaveStems.cpp
     src/plugin/ui/SongTitle.cpp
     src/plugin/ui/StoragePanel.cpp
+    src/plugin/ui/ThemeCore.cpp
     src/plugin/ui/Theme.cpp
     src/plugin/ui/UpdatePopup.cpp
     src/plugin/ui/Widgets.cpp)
@@ -152,7 +156,7 @@ juce_add_plugin(justStem
     COMPANY_NAME "just"               # the family's name in DAWs, shared with justComp (IDs below unchanged)
     BUNDLE_ID "com.juststem.juststem"
     PLUGIN_MANUFACTURER_CODE Cvtl
-    PLUGIN_CODE Ctst
+    PLUGIN_CODE Ctst                  # predates the J<letter>NN scheme (CONVENTIONS.md); kept, or saved sessions lose the plug-in
     FORMATS ${JUSTSTEM_FORMATS}
     PRODUCT_NAME "justStem"
     IS_SYNTH FALSE
@@ -176,10 +180,19 @@ target_link_libraries(justStem PUBLIC
 
 # Install for the current user where DAWs look. Windows' VST3 folder (Program Files\Common Files\VST3)
 # needs admin rights, so there the bundle is left in the build folder to copy by hand.
-if(APPLE)
+option(JUSTSTEM_INSTALL_PLUGINS "Install built plug-ins into the user's plug-in folders after building" ON)
+set(juststem_install OFF)
+if(JUSTSTEM_INSTALL_PLUGINS AND DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+    set(juststem_install ON)
+endif()
+
+if(APPLE AND juststem_install)
     juststem_package(justStem_VST3 INSTALL_DIR "$ENV{HOME}/Library/Audio/Plug-Ins/VST3")
     juststem_package(justStem_AU INSTALL_DIR "$ENV{HOME}/Library/Audio/Plug-Ins/Components")
-elseif(WIN32)
+elseif(APPLE)
+    juststem_package(justStem_VST3)
+    juststem_package(justStem_AU)
+elseif(WIN32 OR NOT juststem_install)
     juststem_package(justStem_VST3)
 else()
     juststem_package(justStem_VST3 INSTALL_DIR "$ENV{HOME}/.vst3")

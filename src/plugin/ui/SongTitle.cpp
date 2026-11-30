@@ -20,8 +20,10 @@ void SongTitle::setSong (SongResultPtr s)
 
 void SongTitle::updateTimer()
 {
-    if (isVisible() && song != nullptr && layout().slides()) startTimerHz (30);
-    else stopTimer();
+    if (isVisible() && song != nullptr && layout().slides())
+        startTimerHz (30);
+    else
+        stopTimer();
 }
 
 SongTitle::Layout SongTitle::layout() const
@@ -48,7 +50,8 @@ void SongTitle::paint (juce::Graphics& g)
 
     g.setColour (Palette::text);
     g.setFont (textFont());
-    if (! l.slides()) g.drawText (song->title, l.text, juce::Justification::centredLeft, false);
+    if (!l.slides())
+        g.drawText (song->title, l.text, juce::Justification::centredLeft, false);
     else
     {
         // Too long: hold, then slide left to show the rest, and loop (a second copy follows the first).
@@ -65,13 +68,15 @@ void SongTitle::paint (juce::Graphics& g)
 
     if (l.tagW > 0)
     {
-        const auto tag = juce::Rectangle<float> ((float) (l.text.getX() + juce::jmin (l.textW, l.text.getWidth()) + tagGap),
-                                                 (float) (getHeight() / 2) - 9.0f, (float) l.tagW, 18.0f);
+        const auto tag =
+            juce::Rectangle<float> ((float) (l.text.getX() + juce::jmin (l.textW, l.text.getWidth()) + tagGap),
+                                    (float) (getHeight() / 2) - 9.0f, (float) l.tagW, 18.0f);
         const auto f = tagFont();
         g.setColour (Palette::accentTo.withAlpha (0.85f));
         g.drawRoundedRectangle (tag.reduced (0.5f), 9.0f, 1.0f);
         g.setFont (f);
-        g.drawText ("HQ", tag.translated (f.getHeight() * capsTracking * 0.5f, 0.0f), juce::Justification::centred, false); // centred without the spacing after the Q
+        g.drawText ("HQ", tag.translated (f.getHeight() * capsTracking * 0.5f, 0.0f), juce::Justification::centred,
+                    false); // centred without the spacing after the Q
     }
 }
 } // namespace juststem::ui

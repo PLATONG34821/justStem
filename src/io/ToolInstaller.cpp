@@ -9,7 +9,7 @@
 #include <string>
 
 #ifndef JUSTSTEM_VERSION
- #error "JUSTSTEM_VERSION must be defined (CMakeLists.txt sets it from the project version)"
+#error "JUSTSTEM_VERSION must be defined (CMakeLists.txt sets it from the project version)"
 #endif
 
 namespace juststem
@@ -31,11 +31,12 @@ void download (const juce::URL& url, const juce::File& dest, const juce::String&
                                              .withNumRedirectsToFollow (10)
                                              .withStatusCode (&status));
     if (stream == nullptr || status >= 400)
-        throw HttpError (status, "Download failed (HTTP " + std::to_string (status) + "): " + url.toString (false).toStdString());
+        throw HttpError (status, "Download failed (HTTP " + std::to_string (status) +
+                                     "): " + url.toString (false).toStdString());
 
     dest.deleteFile();
     juce::FileOutputStream out (dest);
-    if (! out.openedOk()) throw std::runtime_error ("Can't write " + dest.getFullPathName().toStdString());
+    if (!out.openedOk()) throw std::runtime_error ("Can't write " + dest.getFullPathName().toStdString());
 
     const auto total = stream->getTotalLength();
     juce::HeapBlock<char> buf (1 << 16);
@@ -43,7 +44,7 @@ void download (const juce::URL& url, const juce::File& dest, const juce::String&
     for (int n; (n = stream->read (buf.get(), 1 << 16)) > 0;)
     {
         if (cancel.load()) throw std::runtime_error ("cancelled");
-        if (! out.write (buf.get(), (size_t) n))
+        if (!out.write (buf.get(), (size_t) n))
             throw std::runtime_error ("Write failed (disk full?): " + dest.getFullPathName().toStdString());
         done += n;
         if (progress) progress (step, total > 0 ? (double) done / (double) total : -1.0);
@@ -52,8 +53,9 @@ void download (const juce::URL& url, const juce::File& dest, const juce::String&
     if (out.getStatus().failed())
         throw std::runtime_error ("Write failed: " + out.getStatus().getErrorMessage().toStdString());
     if (done == 0 || (total > 0 && done != total))
-        throw std::runtime_error ("Download interrupted (" + juce::File::descriptionOfSizeInBytes (done).toStdString()
-                                  + (total > 0 ? " of " + juce::File::descriptionOfSizeInBytes (total).toStdString() : "") + ")");
+        throw std::runtime_error (
+            "Download interrupted (" + juce::File::descriptionOfSizeInBytes (done).toStdString() +
+            (total > 0 ? " of " + juce::File::descriptionOfSizeInBytes (total).toStdString() : "") + ")");
 }
 
 /** Throws (and deletes `file`) unless its SHA-256 matches the entry for `name` in the checksum file at `sumsUrl`. */
@@ -85,7 +87,7 @@ void verifyChecksum (const juce::File& file, const juce::URL& sumsUrl, const juc
     }
 
     juce::FileInputStream in (file);
-    if (! juce::SHA256 (in).toHexString().equalsIgnoreCase (expected))
+    if (!juce::SHA256 (in).toHexString().equalsIgnoreCase (expected))
     {
         file.deleteFile();
         throw std::runtime_error (name.toStdString() + " checksum mismatch, download discarded");
@@ -119,7 +121,8 @@ struct Stamp
     juce::File file;
     bool olderThanDays (int days) const
     {
-        return juce::Time::currentTimeMillis() - file.loadFileAsString().getLargeIntValue() > (juce::int64) days * 24 * 3600 * 1000;
+        return juce::Time::currentTimeMillis() - file.loadFileAsString().getLargeIntValue() >
+               (juce::int64) days * 24 * 3600 * 1000;
     }
     void touch() const { file.replaceWithText (juce::String (juce::Time::currentTimeMillis())); }
 };
@@ -135,13 +138,14 @@ juce::File scratchFor (const juce::File& exe, const char* suffix)
     working tool survives if replacement fails. */
 bool replaceFileAtomically (const juce::File& from, const juce::File& to)
 {
-    auto path = [] (const juce::File& f) {
+    auto path = [] (const juce::File& f)
+    {
         const auto s = f.getFullPathName().toStdString();
         return std::filesystem::path (std::u8string (s.begin(), s.end()));
     };
     std::error_code ec;
     std::filesystem::rename (path (from), path (to), ec);
-    return ! ec;
+    return !ec;
 }
 } // namespace
 
@@ -150,21 +154,29 @@ juce::String findSha256InSums (const juce::String& sumsText, const juce::String&
     // Checksum files are "<hash>  <name>" (or "<hash> *<name>", "<hash>\t<name>"), or "<hash>" alone for a single file.
     // Deno's Windows files are PowerShell's Get-FileHash list instead: "Hash : <HEX>" and "Path : C:\...\<name>".
     const auto lines = juce::StringArray::fromLines (sumsText.trim());
-    const auto isHex64 = [] (const juce::String& s) { return s.length() == 64 && s.containsOnly ("0123456789abcdefABCDEF"); };
+    const auto isHex64 = [] (const juce::String& s)
+    { return s.length() == 64 && s.containsOnly ("0123456789abcdefABCDEF"); };
     juce::String expected, listHash, listPath;
     for (const auto& raw : lines)
     {
         const auto line = raw.trim();
         const auto key = line.upToFirstOccurrenceOf (":", false, false).trim();
         const auto value = line.fromFirstOccurrenceOf (":", false, false).trim();
-        if (key.equalsIgnoreCase ("Hash") && isHex64 (value)) { listHash = value; continue; }
-        if (key.equalsIgnoreCase ("Path")) { listPath = value.fromLastOccurrenceOf ("\\", false, false).fromLastOccurrenceOf ("/", false, false); continue; }
+        if (key.equalsIgnoreCase ("Hash") && isHex64 (value))
+        {
+            listHash = value;
+            continue;
+        }
+        if (key.equalsIgnoreCase ("Path"))
+        {
+            listPath = value.fromLastOccurrenceOf ("\\", false, false).fromLastOccurrenceOf ("/", false, false);
+            continue;
+        }
         const auto token = line.upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false);
-        if (! isHex64 (token)) continue;
+        if (!isHex64 (token)) continue;
         const auto rest = line.substring (token.length()).trimCharactersAtStart (" \t*");
         const auto name = rest.startsWith ("./") ? rest.substring (2) : rest;
-        if ((lines.size() == 1 && rest.isEmpty()) || name == fileName)
-            expected = token;
+        if ((lines.size() == 1 && rest.isEmpty()) || name == fileName) expected = token;
     }
     if (expected.isEmpty() && listHash.isNotEmpty() && listPath == fileName) expected = listHash;
     return expected;
@@ -175,9 +187,9 @@ juce::File ensureYtDlp (const ProgressCallback& progress, const std::atomic<bool
     const juce::String release = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
     const juce::String binary = platform.ytDlpAsset;
     const auto exe = paths::tools().getChildFile (juce::String ("yt-dlp") + platform.exeSuffix);
-    const Stamp stamp { paths::tools().getChildFile ("yt-dlp.lastupdate") };
+    const Stamp stamp{ paths::tools().getChildFile ("yt-dlp.lastupdate") };
 
-    if (! exe.existsAsFile())
+    if (!exe.existsAsFile())
     {
         const auto tmp = scratchFor (exe, ".part");
         try
@@ -186,7 +198,8 @@ juce::File ensureYtDlp (const ProgressCallback& progress, const std::atomic<bool
             verifyChecksum (tmp, juce::URL (release + "SHA2-256SUMS"), binary);
             tmp.setExecutePermission (true);
             // Another plug-in may have installed it meanwhile (and, on Windows, be running it).
-            if (! replaceFileAtomically (tmp, exe) && ! exe.existsAsFile()) throw std::runtime_error ("Can't install yt-dlp");
+            if (!replaceFileAtomically (tmp, exe) && !exe.existsAsFile())
+                throw std::runtime_error ("Can't install yt-dlp");
         }
         catch (...)
         {
@@ -202,11 +215,20 @@ juce::File ensureYtDlp (const ProgressCallback& progress, const std::atomic<bool
         if (progress) progress ("Updating yt-dlp", -1.0);
         juce::ChildProcess p;
         bool finished = false;
-        if (p.start (juce::StringArray { exe.getFullPathName(), "--ignore-config", "-U" }))
-            for (const auto end = juce::Time::getMillisecondCounterHiRes() + 120000.0; ! (finished = p.waitForProcessToFinish (50));)
+        if (p.start (juce::StringArray{ exe.getFullPathName(), "--ignore-config", "-U" }))
+            for (const auto end = juce::Time::getMillisecondCounterHiRes() + 120000.0;
+                 !(finished = p.waitForProcessToFinish (50));)
             {
-                if (cancel.load()) { p.kill(); throw std::runtime_error ("cancelled"); } // the update is tried again next time
-                if (juce::Time::getMillisecondCounterHiRes() > end) { p.kill(); break; }
+                if (cancel.load())
+                {
+                    p.kill();
+                    throw std::runtime_error ("cancelled");
+                } // the update is tried again next time
+                if (juce::Time::getMillisecondCounterHiRes() > end)
+                {
+                    p.kill();
+                    break;
+                }
             }
         if (finished) stamp.touch();
     }
@@ -219,16 +241,20 @@ juce::File ensureDeno (const ProgressCallback& progress, const std::atomic<bool>
     const juce::String zipName = juce::String ("deno-") + platform.denoTriple + ".zip";
     const juce::String exeName = juce::String ("deno") + platform.exeSuffix;
     const auto exe = paths::tools().getChildFile (exeName);
-    const Stamp stamp { paths::tools().getChildFile ("deno.lastupdate") };
-    if (exe.existsAsFile() && ! stamp.olderThanDays (30)) return exe;
+    const Stamp stamp{ paths::tools().getChildFile ("deno.lastupdate") };
+    if (exe.existsAsFile() && !stamp.olderThanDays (30)) return exe;
 
     const auto zip = scratchFor (exe, ".zip.part");
     const auto unpackDir = scratchFor (exe, ".unpack");
     struct Cleanup
     {
         const juce::File &z, &u;
-        ~Cleanup() { z.deleteFile(); u.deleteRecursively(); }
-    } cleanup { zip, unpackDir };
+        ~Cleanup()
+        {
+            z.deleteFile();
+            u.deleteRecursively();
+        }
+    } cleanup{ zip, unpackDir };
     try
     {
         download (juce::URL (release + zipName), zip, "Downloading Deno", progress, cancel);
@@ -241,12 +267,12 @@ juce::File ensureDeno (const ProgressCallback& progress, const std::atomic<bool>
             throw std::runtime_error ("Couldn't unpack Deno");
         const auto unpacked = unpackDir.getChildFile (exeName);
         unpacked.setExecutePermission (true);
-        if (! replaceFileAtomically (unpacked, exe)) throw std::runtime_error ("Can't install Deno");
+        if (!replaceFileAtomically (unpacked, exe)) throw std::runtime_error ("Can't install Deno");
         stamp.touch();
     }
     catch (const std::exception&)
     {
-        if (! cancel.load() && exe.existsAsFile()) return exe; // an update failed, but the installed copy still works
+        if (!cancel.load() && exe.existsAsFile()) return exe; // an update failed, but the installed copy still works
         throw;
     }
     return exe;
@@ -258,18 +284,18 @@ juce::File ensureModel (const juce::File& dest, const ProgressCallback& progress
     dest.getParentDirectory().createDirectory();
 
     const juce::String fileName = dest.getFileName();
-    auto is = [&] (std::string_view name) { return fileName == juce::String::fromUTF8 (name.data(), (int) name.size()); };
+    auto is = [&] (std::string_view name)
+    { return fileName == juce::String::fromUTF8 (name.data(), (int) name.size()); };
     const juce::String step = is (model::hq.fileName) ? "Downloading HQ AI model"
-                            : is (model::midiModelFile) || is (model::midiHeadsFile) || is (model::midiFrontEndFile)
-                                      || is (model::midiCoreMLDownload)
-                                ? "Downloading MIDI model"
-                                : "Downloading AI model";
+                              : is (model::midiModelFile) || is (model::midiHeadsFile) ||
+                                      is (model::midiFrontEndFile) || is (model::midiCoreMLDownload)
+                                  ? "Downloading MIDI model"
+                                  : "Downloading AI model";
     const juce::String repoBase = "https://github.com/PLATONG34821/justStem/releases/";
     // models-stem has the separation models, models-midi the MIDI model.
-    const juce::String bases[] { repoBase + "download/models-stem/",
-                                 repoBase + "download/models-midi/",
-                                 repoBase + "download/v" + juce::String (JUSTSTEM_VERSION) + "/",
-                                 repoBase + "latest/download/" };
+    const juce::String bases[]{ repoBase + "download/models-stem/", repoBase + "download/models-midi/",
+                                repoBase + "download/v" + juce::String (JUSTSTEM_VERSION) + "/",
+                                repoBase + "latest/download/" };
 
     const auto tmp = scratchFor (dest, ".part");
     try
@@ -289,7 +315,7 @@ juce::File ensureModel (const juce::File& dest, const ProgressCallback& progress
             }
         }
         // Another plug-in may have finished installing the same model meanwhile.
-        if (! replaceFileAtomically (tmp, dest) && ! dest.existsAsFile())
+        if (!replaceFileAtomically (tmp, dest) && !dest.existsAsFile())
             throw std::runtime_error ("Can't install " + fileName.toStdString());
     }
     catch (...)
@@ -309,13 +335,18 @@ juce::File ensureModelFolder (const juce::File& dest, const ProgressCallback& pr
     struct Cleanup
     {
         const juce::File &z, &u;
-        ~Cleanup() { z.deleteFile(); u.deleteRecursively(); } // the zip isn't needed once unpacked
-    } cleanup { zip, unpackDir };
+        ~Cleanup()
+        {
+            z.deleteFile();
+            u.deleteRecursively();
+        } // the zip isn't needed once unpacked
+    } cleanup{ zip, unpackDir };
     ensureModel (zip, progress, cancel);
-    if (juce::ZipFile (zip).uncompressTo (unpackDir).failed() || ! unpackDir.getChildFile (dest.getFileName()).isDirectory())
+    if (juce::ZipFile (zip).uncompressTo (unpackDir).failed() ||
+        !unpackDir.getChildFile (dest.getFileName()).isDirectory())
         throw std::runtime_error ("Couldn't unpack " + zip.getFileName().toStdString());
     // Another plug-in may have finished installing the same model meanwhile.
-    if (! unpackDir.getChildFile (dest.getFileName()).moveFileTo (dest) && ! dest.isDirectory())
+    if (!unpackDir.getChildFile (dest.getFileName()).moveFileTo (dest) && !dest.isDirectory())
         throw std::runtime_error ("Can't install " + dest.getFileName().toStdString());
     return dest;
 }

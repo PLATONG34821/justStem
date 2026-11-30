@@ -284,13 +284,13 @@ jobs:
 
           make_postinstall() {
             local script="$1" item="$2"
-            cat > "$script" <<EOF
+            cat > "$script" <<EOS
           #!/bin/sh
           if [ -e "\$2/$item" ]; then
               xattr -rd com.apple.quarantine "\$2/$item" 2>/dev/null || true
           fi
           exit 0
-          EOF
+          EOS
             chmod 755 "$script"
           }
           make_postinstall "$stage/scripts/vst3/postinstall" "justStem.vst3"
@@ -323,7 +323,7 @@ jobs:
             --install-location "/Library/Application Support/justStem/models" \
             "$stage/model.pkg"
 
-          cat > "$stage/distribution.xml" <<EOF
+          cat > "$stage/distribution.xml" <<EOS
           <?xml version="1.0" encoding="utf-8"?>
           <installer-gui-script minSpecVersion="2">
               <title>justStem $ver</title>
@@ -352,7 +352,7 @@ jobs:
               <pkg-ref id="com.juststem.juststem.standalone" version="$cmake_ver">standalone.pkg</pkg-ref>
               <pkg-ref id="com.juststem.juststem.model" version="$cmake_ver">model.pkg</pkg-ref>
           </installer-gui-script>
-          EOF
+          EOS
 
           pkg="$out/justStem-$ver-macOS.pkg"
           if [ "$HAS_SIGNING" = true ]; then

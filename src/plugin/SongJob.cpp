@@ -1,9 +1,9 @@
 #include "SongJob.h"
-#include "Text.h"
 #include "../core/Separator.h"
 #include "../io/AudioFiles.h"
 #include "../io/ToolInstaller.h"
 #include "../io/YouTube.h"
+#include "Text.h"
 
 #include <juce_events/juce_events.h>
 
@@ -24,7 +24,8 @@ juce::File newSongFolder (const juce::String& title)
 {
     const auto name = paths::folderNameFor (title);
     auto dir = paths::stems().getChildFile (name);
-    for (int i = 2; dir.exists(); ++i) dir = paths::stems().getChildFile (name + " (" + juce::String (i) + ")");
+    for (int i = 2; dir.exists(); ++i)
+        dir = paths::stems().getChildFile (name + " (" + juce::String (i) + ")");
     dir.createDirectory();
     return dir;
 }
@@ -50,7 +51,8 @@ float rmsDb (const StereoAudio& a)
 {
     if (a.size() == 0) return -100.0f;
     double sum = 0;
-    for (std::size_t i = 0; i < a.size(); ++i) sum += (double) a.left[i] * a.left[i] + (double) a.right[i] * a.right[i];
+    for (std::size_t i = 0; i < a.size(); ++i)
+        sum += (double) a.left[i] * a.left[i] + (double) a.right[i] * a.right[i];
     return (float) juce::Decibels::gainToDecibels (std::sqrt (sum / (2.0 * (double) a.size())), -100.0);
 }
 } // namespace
@@ -137,7 +139,10 @@ void SongJob::setStatus (const juce::String& step, double fraction)
         }
     }
     if (newStep) addLog (base);
-    if (newTenth) addLog (base + " " + juce::String (tenth * 10) + "%" + (step.contains (" (") ? "  " + step.fromFirstOccurrenceOf (" (", false, false).dropLastCharacters (1) : ""));
+    if (newTenth)
+        addLog (base + " " + juce::String (tenth * 10) + "%" +
+                (step.contains (" (") ? "  " + step.fromFirstOccurrenceOf (" (", false, false).dropLastCharacters (1)
+                                      : ""));
 }
 
 void SongJob::run()
@@ -157,25 +162,29 @@ void SongJob::run()
         error = juce::String::fromUTF8 (e.what()); // file names, titles and paths in it can be any language
     }
     if (cancelled) error = "cancelled";
-    if (error == "cancelled") addLog ("Cancelled");
-    else if (error.isNotEmpty()) addLog ("Error: " + error);
+    if (error == "cancelled")
+        addLog ("Cancelled");
+    else if (error.isNotEmpty())
+        addLog ("Error: " + error);
 
     // Runs on the message thread after this thread has ended (or is about to). The job still exists:
     // only `done` deletes it, or, once abandoned, this.
-    juce::MessageManager::callAsync ([this, done = onFinished, result, error] {
-        if (! abandoned)
+    juce::MessageManager::callAsync (
+        [this, done = onFinished, result, error]
         {
-            done (result, error);
-            return;
-        }
-        auto& jobs = abandonedJobs();
-        const auto it = std::find_if (jobs.begin(), jobs.end(), [this] (const auto& j) { return j.get() == this; });
-        if (it != jobs.end())
-        {
-            const auto self = std::move (*it); // deleted at the end of this scope, its thread done
-            jobs.erase (it);
-        }
-    });
+            if (!abandoned)
+            {
+                done (result, error);
+                return;
+            }
+            auto& jobs = abandonedJobs();
+            const auto it = std::find_if (jobs.begin(), jobs.end(), [this] (const auto& j) { return j.get() == this; });
+            if (it != jobs.end())
+            {
+                const auto self = std::move (*it); // deleted at the end of this scope, its thread done
+                jobs.erase (it);
+            }
+        });
 }
 
 SongResultPtr SongJob::process()
@@ -191,7 +200,8 @@ SongResultPtr SongJob::process()
             setStatus ("Finding chords", -1);
             song->analysis.chords = detectSongChords ({}, song->stems, song->analysis.tempo.bpm, song->analysis.key);
             saveInfo (*song);
-            addLog ("Found " + juce::String ((int) song->analysis.chords.segments.size()) + " chord changes (saved for next time)");
+            addLog ("Found " + juce::String ((int) song->analysis.chords.segments.size()) +
+                    " chord changes (saved for next time)");
         }
         return song;
     }
@@ -203,9 +213,10 @@ SongResultPtr SongJob::process()
     {
         addLog ("Source: " + source);
         const auto dlStart = nowMs();
-        const auto dl = downloadYouTubeAudio (source, [this] (const juce::String& s, double f) { setStatus (s, f); }, cancelled);
-        addLog ("Downloaded \"" + dl.title + "\" in " + seconds (nowMs() - dlStart) + " ("
-                + juce::File::descriptionOfSizeInBytes (dl.file.getSize()) + ", " + describeAudioFile (dl.file) + ")");
+        const auto dl =
+            downloadYouTubeAudio (source, [this] (const juce::String& s, double f) { setStatus (s, f); }, cancelled);
+        addLog ("Downloaded \"" + dl.title + "\" in " + seconds (nowMs() - dlStart) + " (" +
+                juce::File::descriptionOfSizeInBytes (dl.file.getSize()) + ", " + describeAudioFile (dl.file) + ")");
         setStatus ("Reading audio", -1);
         const auto t0 = nowMs();
         mix = loadAudioFile (dl.file);
@@ -226,12 +237,12 @@ SongResultPtr SongJob::process()
     }
     if (cancelled) throw std::runtime_error ("cancelled");
     song->durationSeconds = (double) mix.size() / sampleRate;
-    addLog ("Decoded " + text::minutesSeconds (song->durationSeconds) + " of audio in " + seconds (decodeMs)
-            + " (working at 44.1 kHz stereo, " + juce::String (rmsDb (mix), 1) + " dB RMS)");
+    addLog ("Decoded " + text::minutesSeconds (song->durationSeconds) + " of audio in " + seconds (decodeMs) +
+            " (working at 44.1 kHz stereo, " + juce::String (rmsDb (mix), 1) + " dB RMS)");
 
-    if (! modelFile.existsAsFile())
+    if (!modelFile.existsAsFile())
     {
-        if (! allowModelDownload)
+        if (!allowModelDownload)
             throw std::runtime_error ("The AI model is missing from the plug-in. Please reinstall justStem.");
         addLog ("Downloading " + modelFile.getFileName() + " from GitHub (saved for future runs)");
         ensureModel (modelFile, [this] (const juce::String& s, double f) { setStatus (s, f); }, cancelled);
@@ -253,8 +264,8 @@ SongResultPtr SongJob::process()
 
     // On macOS the first run of each model also compiles it for CoreML; later runs reuse it.
     setStatus ("Preparing AI model", -1);
-    addLog ("Model: " + modelFile.getFileName() + " (" + text::from (spec.name) + ", 6 stems, "
-            + juce::File::descriptionOfSizeInBytes (modelFile.getSize()) + ")");
+    addLog ("Model: " + modelFile.getFileName() + " (" + text::from (spec.name) + ", 6 stems, " +
+            juce::File::descriptionOfSizeInBytes (modelFile.getSize()) + ")");
     song->model = text::from (spec.name);
 #if JUCE_MAC
     // CoreML keeps the compiled model in one cache folder per model file version, so "already
@@ -267,49 +278,54 @@ SongResultPtr SongJob::process()
     auto separator = std::make_unique<Separator> (modelFile.getFullPathName().toStdString(), coremlBase);
 #if JUCE_MAC
     const juce::File coremlCache (juce::String::fromUTF8 (separator->cacheFolder().c_str()));
-    const bool cached = coremlCache.isDirectory()
-                        && coremlCache.getNumberOfChildFiles (juce::File::findFilesAndDirectories) > 0;
+    const bool cached =
+        coremlCache.isDirectory() && coremlCache.getNumberOfChildFiles (juce::File::findFilesAndDirectories) > 0;
     const double compileSeconds = spec.coremlCompileSeconds;
     addLog (cached ? "Using the CoreML model compiled on an earlier run"
-                   : "First run on this Mac: compiling the model for CoreML (only once; about " + text::roughDuration (compileSeconds) + ")");
+                   : "First run on this Mac: compiling the model for CoreML (only once; about " +
+                         text::roughDuration (compileSeconds) + ")");
     // Compiling happens when the first chunk runs; the first progress report ends the countdown.
-    if (! cached) setTimedStatus ("Compiling AI model", compileSeconds);
+    if (!cached) setTimedStatus ("Compiling AI model", compileSeconds);
 #endif
 
     // The model is loaded when the first chunk runs, so the first progress report marks it ready.
     const auto splitStart = nowMs();
     double modelMs = 0;
     bool backendLogged = false;
-    Backend lastBackend {};
-    song->stems = separator->separate (mix, [&] (const SeparationProgress& p) {
-        if (! backendLogged || p.backend != lastBackend)
+    Backend lastBackend{};
+    song->stems = separator->separate (
+        mix,
+        [&] (const SeparationProgress& p)
         {
-            if (! backendLogged) modelMs = nowMs() - splitStart;
-            addLog (juce::String (backendLogged ? "Fell back to " : "Running on ") + backendName (p.backend)
-                    + (backendLogged ? juce::String() : " (model loaded in " + seconds (modelMs) + ")")
-                    + ", " + juce::String (p.totalSegments) + " chunks of "
-                    + juce::String ((double) spec.chunkSamples / sampleRate, 1) + " s");
+            if (!backendLogged || p.backend != lastBackend)
+            {
+                if (!backendLogged) modelMs = nowMs() - splitStart;
+                addLog (juce::String (backendLogged ? "Fell back to " : "Running on ") + backendName (p.backend) +
+                        (backendLogged ? juce::String() : " (model loaded in " + seconds (modelMs) + ")") + ", " +
+                        juce::String (p.totalSegments) + " chunks of " +
+                        juce::String ((double) spec.chunkSamples / sampleRate, 1) + " s");
 #if JUCE_MAC || JUCE_WINDOWS
-            if (p.backend == Backend::CPU)
-                addLog ("The GPU couldn't run the model, so this split runs on the CPU and will take much longer");
+                if (p.backend == Backend::CPU)
+                    addLog ("The GPU couldn't run the model, so this split runs on the CPU and will take much longer");
 #endif
-            backendLogged = true;
-            lastBackend = p.backend;
-        }
+                backendLogged = true;
+                lastBackend = p.backend;
+            }
         // On a Mac or PC the CPU only runs the model when the GPU failed: say so on the gauge.
 #if JUCE_MAC || JUCE_WINDOWS
-        const juce::String splitting = p.backend == Backend::CPU ? "Splitting on CPU" : "Splitting stems";
+            const juce::String splitting = p.backend == Backend::CPU ? "Splitting on CPU" : "Splitting stems";
 #else
-        const juce::String splitting = "Splitting stems";
+            const juce::String splitting = "Splitting stems";
 #endif
-        setStatus (splitting + " (" + juce::String (p.segment) + "/" + juce::String (p.totalSegments) + ", about "
-                       + juce::String (juce::roundToInt (p.etaSeconds)) + " s left)",
-                   (double) p.segment / p.totalSegments);
-    }, cancelled);
+            setStatus (splitting + " (" + juce::String (p.segment) + "/" + juce::String (p.totalSegments) + ", about " +
+                           juce::String (juce::roundToInt (p.etaSeconds)) + " s left)",
+                       (double) p.segment / p.totalSegments);
+        },
+        cancelled);
     const double splitMs = nowMs() - splitStart - modelMs; // the stems themselves, without loading the model
     separator.reset();
-    addLog ("Split 6 stems in " + seconds (splitMs) + " ("
-            + juce::String (song->durationSeconds / std::max (0.01, splitMs / 1000.0), 1) + "x realtime)");
+    addLog ("Split 6 stems in " + seconds (splitMs) + " (" +
+            juce::String (song->durationSeconds / std::max (0.01, splitMs / 1000.0), 1) + "x realtime)");
 
     // Saved as 24-bit files, anything over full scale would be clipped: lower all the stems together.
     if (const float db = fitUnderFullScale (song->stems); db < 0)
@@ -324,7 +340,7 @@ SongResultPtr SongJob::process()
         if (db < -45.0f) quiet.add (text::stemLabel (stem).toLowerCase());
     }
     addLog ("Stem levels (dB RMS): " + levels.joinIntoString (", "));
-    if (! quiet.isEmpty()) addLog ("Almost silent: " + quiet.joinIntoString (", ") + " (probably not in this song)");
+    if (!quiet.isEmpty()) addLog ("Almost silent: " + quiet.joinIntoString (", ") + " (probably not in this song)");
 
     setStatus ("Analysing song", -1); // key, tempo and chords
     const auto analysisStart = nowMs();
@@ -333,24 +349,25 @@ SongResultPtr SongJob::process()
     song->analysis = analyzeSong (song->stems, loudness);
     const double analysisMs = nowMs() - analysisStart;
     const auto& a = song->analysis;
-    addLog ("Key " + juce::String (a.key.name()) + " (Camelot " + juce::String (a.key.camelot()) + "), "
-            + juce::String (juce::roundToInt (a.key.confidence * 100)) + "% confidence, "
-            + juce::String (a.key.votes) + "/3 profiles agree, "
-            + (std::abs (a.key.tuningCents) < 1.0f ? juce::String ("tuned to A = 440 Hz")
-                                                   : "tuned " + juce::String (a.key.tuningCents > 0 ? "+" : "")
-                                                         + juce::String (juce::roundToInt (a.key.tuningCents)) + " cents from A = 440 Hz"));
-    addLog (a.tempo.bpm > 0 ? "Tempo " + text::bpm (a.tempo.bpm) + " BPM (could also be " + text::bpm (a.tempo.bpm / 2) + " or "
-                                  + text::bpm (a.tempo.bpm * 2) + ")"
+    addLog ("Key " + juce::String (a.key.name()) + " (Camelot " + juce::String (a.key.camelot()) + "), " +
+            juce::String (juce::roundToInt (a.key.confidence * 100)) + "% confidence, " + juce::String (a.key.votes) +
+            "/3 profiles agree, " +
+            (std::abs (a.key.tuningCents) < 1.0f
+                 ? juce::String ("tuned to A = 440 Hz")
+                 : "tuned " + juce::String (a.key.tuningCents > 0 ? "+" : "") +
+                       juce::String (juce::roundToInt (a.key.tuningCents)) + " cents from A = 440 Hz"));
+    addLog (a.tempo.bpm > 0 ? "Tempo " + text::bpm (a.tempo.bpm) + " BPM (could also be " +
+                                  text::bpm (a.tempo.bpm / 2) + " or " + text::bpm (a.tempo.bpm * 2) + ")"
                             : juce::String ("No tempo found (too short, or no beat)"));
-    addLog ("Loudness " + juce::String (a.loudness.integratedLufs, 1) + " LUFS integrated, sample peak "
-            + (a.loudness.samplePeakDb > 0 ? "+" : "") + juce::String (a.loudness.samplePeakDb, 1) + " dBFS"
-            + (a.loudness.samplePeakDb > 0 ? " (the source clips)" : ""));
+    addLog ("Loudness " + juce::String (a.loudness.integratedLufs, 1) + " LUFS integrated, sample peak " +
+            (a.loudness.samplePeakDb > 0 ? "+" : "") + juce::String (a.loudness.samplePeakDb, 1) + " dBFS" +
+            (a.loudness.samplePeakDb > 0 ? " (the source clips)" : ""));
     std::set<std::tuple<int, int, int>> distinct;
     for (const auto& seg : a.chords.segments)
-        if (! seg.chord.isNone()) distinct.insert ({ seg.chord.root, (int) seg.chord.quality, seg.chord.bass });
-    addLog ("Chords: " + juce::String ((int) a.chords.bars (song->durationSeconds).size()) + " bars, "
-            + juce::String ((int) a.chords.segments.size()) + " changes, " + juce::String ((int) distinct.size())
-            + " different chords (analysis took " + seconds (analysisMs) + ")");
+        if (!seg.chord.isNone()) distinct.insert ({ seg.chord.root, (int) seg.chord.quality, seg.chord.bass });
+    addLog ("Chords: " + juce::String ((int) a.chords.bars (song->durationSeconds).size()) + " bars, " +
+            juce::String ((int) a.chords.segments.size()) + " changes, " + juce::String ((int) distinct.size()) +
+            " different chords (analysis took " + seconds (analysisMs) + ")");
 
     setStatus ("Saving stems", -1);
     const auto saveStart = nowMs();
@@ -366,15 +383,17 @@ SongResultPtr SongJob::process()
         throw;
     }
     juce::int64 bytes = 0;
-    for (const auto& f : song->folder.findChildFiles (juce::File::findFiles, false, "*.flac")) bytes += f.getSize();
-    addLog ("Saved 6 stems + instrumental + full mix (24-bit FLAC, " + juce::File::descriptionOfSizeInBytes (bytes) + ") in "
-            + seconds (nowMs() - saveStart));
+    for (const auto& f : song->folder.findChildFiles (juce::File::findFiles, false, "*.flac"))
+        bytes += f.getSize();
+    addLog ("Saved 6 stems + instrumental + full mix (24-bit FLAC, " + juce::File::descriptionOfSizeInBytes (bytes) +
+            ") in " + seconds (nowMs() - saveStart));
     addLog ("Folder: " + song->folder.getFullPathName());
 
     const auto midiStart = nowMs();
     makeMidi (*song);
-    addLog ("Done in " + text::minutesSeconds ((nowMs() - startMs) / 1000.0) + " (decode " + seconds (decodeMs) + ", model " + seconds (modelMs)
-            + ", split " + seconds (splitMs) + ", analysis " + seconds (analysisMs) + ", MIDI " + seconds (nowMs() - midiStart) + ")");
+    addLog ("Done in " + text::minutesSeconds ((nowMs() - startMs) / 1000.0) + " (decode " + seconds (decodeMs) +
+            ", model " + seconds (modelMs) + ", split " + seconds (splitMs) + ", analysis " + seconds (analysisMs) +
+            ", MIDI " + seconds (nowMs() - midiStart) + ")");
     return song;
 }
 
@@ -393,24 +412,27 @@ void SongJob::makeMidi (const SongResult& song)
         const auto start = nowMs();
         try
         {
-            if (! modelReady)
+            if (!modelReady)
             {
                 for (const auto part : { model::midiModelFile, model::midiHeadsFile, model::midiFrontEndFile })
                 {
                     const auto f = midiModel.getSiblingFile (text::from (part));
                     if (f.existsAsFile()) continue;
-                    if (! allowModelDownload) throw std::runtime_error ("the MIDI model isn't installed");
-                    if (part == model::midiModelFile) addLog ("Downloading the MIDI model from GitHub (saved for future runs)");
+                    if (!allowModelDownload) throw std::runtime_error ("the MIDI model isn't installed");
+                    if (part == model::midiModelFile)
+                        addLog ("Downloading the MIDI model from GitHub (saved for future runs)");
                     ensureModel (f, [this] (const juce::String& s, double fr) { setStatus (s, fr); }, cancelled);
                 }
-               #if JUCE_MAC
+#if JUCE_MAC
                 // Optional, for the Neural Engine and GPU: without it MIDI runs on the CPU.
-                if (const auto package = midiModel.getSiblingFile (text::from (model::midiCoreMLFile)); ! package.isDirectory() && allowModelDownload)
+                if (const auto package = midiModel.getSiblingFile (text::from (model::midiCoreMLFile));
+                    !package.isDirectory() && allowModelDownload)
                 {
                     try
                     {
                         addLog ("Downloading the MIDI model for the Neural Engine (saved for future runs)");
-                        ensureModelFolder (package, [this] (const juce::String& s, double fr) { setStatus (s, fr); }, cancelled);
+                        ensureModelFolder (
+                            package, [this] (const juce::String& s, double fr) { setStatus (s, fr); }, cancelled);
                     }
                     catch (const std::exception& e)
                     {
@@ -418,19 +440,23 @@ void SongJob::makeMidi (const SongResult& song)
                         addLog ("MIDI on the CPU: " + juce::String::fromUTF8 (e.what()));
                     }
                 }
-               #endif
+#endif
                 modelReady = true;
             }
             setStatus ("Making " + name + " MIDI", 0);
-            auto notes = transcribe (midiModel.getFullPathName().toStdString(), it->second,
-                                     [this, &name] (double f) { setStatus ("Making " + name + " MIDI", f); }, cancelled,
-                                     paths::coremlCache().getFullPathName().toStdString());
-            if (! notes.fallbackReason.empty()) addLog ("MIDI fell back to the CPU: " + juce::String::fromUTF8 (notes.fallbackReason.c_str()));
-            if (m.stem != Stem::Piano) notes.pedals.clear(); // a sustain pedal would hold a voice, bass or synth's notes
+            auto notes = transcribe (
+                midiModel.getFullPathName().toStdString(), it->second,
+                [this, &name] (double f) { setStatus ("Making " + name + " MIDI", f); }, cancelled,
+                paths::coremlCache().getFullPathName().toStdString());
+            if (!notes.fallbackReason.empty())
+                addLog ("MIDI fell back to the CPU: " + juce::String::fromUTF8 (notes.fallbackReason.c_str()));
+            if (m.stem != Stem::Piano)
+                notes.pedals.clear(); // a sustain pedal would hold a voice, bass or synth's notes
             writeMidi (file, notes, song.analysis.tempo.bpm, text::stemLabel (m.stem), m.program);
-            addLog ("Made " + name + " MIDI: " + juce::String ((int) notes.notes.size()) + " notes"
-                    + (notes.pedals.empty() ? juce::String() : ", " + juce::String ((int) notes.pedals.size()) + " pedal presses")
-                    + " in " + seconds (nowMs() - start) + " (" + backendName (notes.backend) + ")");
+            addLog ("Made " + name + " MIDI: " + juce::String ((int) notes.notes.size()) + " notes" +
+                    (notes.pedals.empty() ? juce::String()
+                                          : ", " + juce::String ((int) notes.pedals.size()) + " pedal presses") +
+                    " in " + seconds (nowMs() - start) + " (" + backendName (notes.backend) + ")");
         }
         catch (const std::bad_alloc&)
         {

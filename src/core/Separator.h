@@ -12,7 +12,7 @@ namespace juststem
 /** What a separation model takes as input. */
 enum class ModelInput
 {
-    Waveform,   ///< "mix" [1, 2, chunk] -> "stems" [1, 6, 2, chunk]
+    Waveform, ///< "mix" [1, 2, chunk] -> "stems" [1, 6, 2, chunk]
     Spectrogram ///< "spec_real"/"spec_imag" [1, 2, 1025, frames] -> "out_spec_real"/"out_spec_imag" [1, 6, 2, 1025, frames]
 };
 
@@ -33,23 +33,36 @@ struct ModelSpec
 
 namespace model
 {
-    /** Fast: HT-Demucs 6-stem, built by scripts/prepare_demucs_onnx.py. Bundled in releases. */
-    inline constexpr ModelSpec fast { "htdemucs_6s_opt.onnx", "HT-Demucs", ModelInput::Waveform, 343'980,
-                                      { Stem::Drums, Stem::Bass, Stem::Other, Stem::Vocals, Stem::Guitar, Stem::Piano },
-                                      true, 35.0 };
-    /** HQ: BS-RoFormer SW 6-stem, built by scripts/prepare_roformer_onnx.py. Downloaded on first HQ use
+/** Fast: HT-Demucs 6-stem, built by scripts/prepare_demucs_onnx.py. Bundled in releases. */
+inline constexpr ModelSpec fast{ "htdemucs_6s_opt.onnx",
+                                 "HT-Demucs",
+                                 ModelInput::Waveform,
+                                 343'980,
+                                 { Stem::Drums, Stem::Bass, Stem::Other, Stem::Vocals, Stem::Guitar, Stem::Piano },
+                                 true,
+                                 35.0 };
+/** HQ: BS-RoFormer SW 6-stem, built by scripts/prepare_roformer_onnx.py. Downloaded on first HQ use
         (or bundled when JUSTSTEM_BUNDLE_MODELS=ALL). fp16 maths (fast on GPUs, ~1.7x slower on the CPU fallback).
         STFT: 2048-point, hop 512, periodic Hann window, centred (reflect padding). */
-    inline constexpr ModelSpec hq { "bs_roformer_sw_6stem_opt.onnx", "BS-RoFormer", ModelInput::Spectrogram, 176'400,
-                                    { Stem::Bass, Stem::Drums, Stem::Other, Stem::Vocals, Stem::Guitar, Stem::Piano },
-                                    false, 150.0 };
+inline constexpr ModelSpec hq{ "bs_roformer_sw_6stem_opt.onnx",
+                               "BS-RoFormer",
+                               ModelInput::Spectrogram,
+                               176'400,
+                               { Stem::Bass, Stem::Drums, Stem::Other, Stem::Vocals, Stem::Guitar, Stem::Piano },
+                               false,
+                               150.0 };
 
-    /** The spec whose file name matches the end of `path`; HT-Demucs if none does. */
-    const ModelSpec& forFile (std::string_view path);
+/** The spec whose file name matches the end of `path`; HT-Demucs if none does. */
+const ModelSpec& forFile (std::string_view path);
 } // namespace model
 
 /** Where the model runs. The GPU backend depends on the OS (see Separator.cpp). */
-enum class Backend { CoreML, DirectML, CPU };
+enum class Backend
+{
+    CoreML,
+    DirectML,
+    CPU
+};
 const char* backendName (Backend);
 
 struct SeparationProgress
@@ -74,8 +87,7 @@ public:
 
     /** Blocking. Call from a background thread. Throws std::runtime_error on failure.
         Set `cancel` to stop early (throws std::runtime_error("cancelled")). */
-    StemMap separate (const StereoAudio& mix,
-                      const std::function<void (const SeparationProgress&)>& onProgress,
+    StemMap separate (const StereoAudio& mix, const std::function<void (const SeparationProgress&)>& onProgress,
                       const std::atomic<bool>& cancel);
 
     /** The subfolder of `cacheDir` for this model file: named after the file, its size and a

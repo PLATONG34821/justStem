@@ -19,7 +19,7 @@ struct PeakFrames
 {
     std::vector<std::vector<Peak>> frames; // frame i starts at sample i * hop; empty when silent
     int size = 0, hop = 0;
-    float tuning = 0;                      // offset from A = 440 Hz in semitones (-0.5 .. 0.5)
+    float tuning = 0; // offset from A = 440 Hz in semitones (-0.5 .. 0.5)
 };
 
 /** Spectral peaks (parabolic-interpolated, >= 1 % of the frame's loudest) between minF and maxF,

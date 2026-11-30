@@ -20,7 +20,8 @@ struct RealFft
         fft.fft (x, spec.data());
         mag[0] = std::abs (spec[0].real());
         mag[n / 2] = std::abs (spec[0].imag());
-        for (int k = 1; k < n / 2; ++k) mag[k] = std::abs (spec[(size_t) k]);
+        for (int k = 1; k < n / 2; ++k)
+            mag[k] = std::abs (spec[(size_t) k]);
     }
 
     int n;
@@ -38,7 +39,8 @@ std::vector<float> spectrumMagnitudes (const std::vector<float>& frame)
 std::vector<float> hann (int n)
 {
     std::vector<float> w ((size_t) n);
-    for (int i = 0; i < n; ++i) w[(size_t) i] = (float) (0.5 - 0.5 * std::cos (2 * std::numbers::pi * i / n));
+    for (int i = 0; i < n; ++i)
+        w[(size_t) i] = (float) (0.5 - 0.5 * std::cos (2 * std::numbers::pi * i / n));
     return w;
 }
 
@@ -72,7 +74,8 @@ PeakFrames spectralPeaks (const std::vector<float>& x, int sr, int n, int hop, f
             if (m < frameMax * 0.01f || m <= mag[(size_t) k - 1] || m < mag[(size_t) k + 1]) continue;
             // Parabolic interpolation on log magnitude. A peak lies within half a bin; neighbours that are
             // (nearly) equal make the curve flat, and the division NaN or huge, which would spoil the tuning.
-            const float a = std::log (mag[(size_t) k - 1] + 1e-9f), b = std::log (m + 1e-9f), c = std::log (mag[(size_t) k + 1] + 1e-9f);
+            const float a = std::log (mag[(size_t) k - 1] + 1e-9f), b = std::log (m + 1e-9f),
+                        c = std::log (mag[(size_t) k + 1] + 1e-9f);
             const float curve = a - 2 * b + c;
             const float d = curve < 0 ? std::clamp (0.5f * (a - c) / curve, -0.5f, 0.5f) : 0.0f;
             const float f = (k + d) * sr / (float) n;
@@ -99,18 +102,21 @@ std::vector<float> onsetEnvelope (const std::vector<float>& x, int sr)
     // Log-spaced bands from 30 Hz to 16 kHz.
     std::vector<int> edges (bands + 1);
     for (int b = 0; b <= bands; ++b)
-        edges[(size_t) b] = std::clamp ((int) std::round (30.0 * std::pow (16000.0 / 30.0, (double) b / bands) * n / sr), 1, n / 2);
+        edges[(size_t) b] =
+            std::clamp ((int) std::round (30.0 * std::pow (16000.0 / 30.0, (double) b / bands) * n / sr), 1, n / 2);
 
     std::vector<float> onset, prev ((size_t) bands, 0.0f);
     for (std::size_t start = 0; start + (size_t) n <= x.size(); start += hop)
     {
-        for (int i = 0; i < n; ++i) frame[(size_t) i] = x[start + (size_t) i] * win[(size_t) i];
+        for (int i = 0; i < n; ++i)
+            frame[(size_t) i] = x[start + (size_t) i] * win[(size_t) i];
         fft.magnitudes (frame.data(), mag.data());
         float flux = 0;
         for (int b = 0; b < bands; ++b)
         {
             double e = 0;
-            for (int k = edges[(size_t) b]; k < std::max (edges[(size_t) b] + 1, edges[(size_t) b + 1]); ++k) e += (double) mag[(size_t) k] * mag[(size_t) k];
+            for (int k = edges[(size_t) b]; k < std::max (edges[(size_t) b] + 1, edges[(size_t) b + 1]); ++k)
+                e += (double) mag[(size_t) k] * mag[(size_t) k];
             const float l = (float) std::log1p (1000.0 * e);
             flux += std::max (0.0f, l - prev[(size_t) b]);
             prev[(size_t) b] = l;
@@ -121,7 +127,8 @@ std::vector<float> onsetEnvelope (const std::vector<float>& x, int sr)
     // Remove the slowly varying part (local mean over ~1 s), keep positive deviations.
     const int m = sr / hop;
     std::vector<double> cum (onset.size() + 1, 0.0);
-    for (std::size_t i = 0; i < onset.size(); ++i) cum[i + 1] = cum[i] + onset[i];
+    for (std::size_t i = 0; i < onset.size(); ++i)
+        cum[i + 1] = cum[i] + onset[i];
     std::vector<float> env (onset.size());
     for (std::size_t i = 0; i < onset.size(); ++i)
     {

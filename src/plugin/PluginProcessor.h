@@ -1,14 +1,17 @@
 #pragma once
 
+#include "../io/UpdateCheck.h"
 #include "SongJob.h"
 #include "StemPlayer.h"
-#include "../io/UpdateCheck.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
 
-namespace juststem::ui { class StemExport; }
+namespace juststem::ui
+{
+class StemExport;
+}
 
 /** The plug-in: passes its input through, adds the stem preview, and runs song jobs.
     Broadcasts a change message whenever a job starts or finishes. */
@@ -31,7 +34,10 @@ public:
     /** Load a song split earlier (its folder under the songs folder) without splitting it again. */
     void openSaved (const juce::File& folder)
     {
-        { const juce::ScopedLock sl (songLock); if (job == nullptr) pendingFolder = folder; }
+        {
+            const juce::ScopedLock sl (songLock);
+            if (job == nullptr) pendingFolder = folder;
+        }
         startJob (juststem::SongJob::Kind::Reload, folder.getFullPathName());
     }
     void cancelJob();
@@ -40,7 +46,11 @@ public:
     /** The running job's log, or the last job's once it has finished. */
     juce::StringArray jobLog() const { return job != nullptr ? job->log() : lastLog; }
     juce::String lastError() const { return error; }
-    void showError (const juce::String& message) { error = message; sendChangeMessage(); }
+    void showError (const juce::String& message)
+    {
+        error = message;
+        sendChangeMessage();
+    }
     juststem::SongResultPtr getSong() const { return song; }
     juststem::StemPlayer& player() { return stemPlayer; }
     void exportStems (const juce::File& dest, juce::Component* editor = nullptr);
@@ -96,6 +106,9 @@ public:
     const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
 
+    /** Saved with every session ("stateVersion"); raise it, and migrate in setStateInformation, when the meaning
+        of a saved property changes. Sessions saved before it existed have none (read as 0). */
+    static constexpr int kStateVersion = 1;
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
@@ -126,10 +139,10 @@ private:
     juce::String error;
     juce::StringArray lastLog;
     juce::File restoredFolder; // a restored project's song, waiting for the running job (message thread)
-    std::atomic<int> transpose { 0 };
-    std::atomic<bool> hq { false };
-    std::atomic<bool> midi { false };
-    std::atomic<int> restoringState { 0 };
+    std::atomic<int> transpose{ 0 };
+    std::atomic<bool> hq{ false };
+    std::atomic<bool> midi{ false };
+    std::atomic<int> restoringState{ 0 };
     juce::SharedResourcePointer<juststem::UpdateCheck> updateCheck;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true); // guards async job callbacks
 

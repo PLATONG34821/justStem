@@ -14,26 +14,33 @@ namespace
 const char* noteName (int pc, bool minor)
 {
     // Keys conventionally written with flats: F Bb Eb Ab Db major; D G C F Bb minor.
-    static constexpr bool flatMajor[12] { 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0 };
-    static constexpr bool flatMinor[12] { 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0 };
+    static constexpr bool flatMajor[12]{ 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0 };
+    static constexpr bool flatMinor[12]{ 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0 };
     return (minor ? flatMinor[pc] : flatMajor[pc]) ? flatNames[pc] : sharpNames[pc];
 }
 
 // Key profiles, index 0 = tonic. Krumhansl-Kessler (1982), Temperley (2001), Aarden (2003).
-constexpr float profiles[3][2][12] {
+constexpr float profiles[3][2][12]{
     { { 6.35f, 2.23f, 3.48f, 2.33f, 4.38f, 4.09f, 2.52f, 5.19f, 2.39f, 3.66f, 2.29f, 2.88f },
       { 6.33f, 2.68f, 3.52f, 5.38f, 2.60f, 3.53f, 2.54f, 4.75f, 3.98f, 2.69f, 3.34f, 3.17f } },
     { { 0.748f, 0.060f, 0.488f, 0.082f, 0.670f, 0.460f, 0.096f, 0.715f, 0.104f, 0.366f, 0.057f, 0.400f },
       { 0.712f, 0.084f, 0.474f, 0.618f, 0.049f, 0.460f, 0.105f, 0.747f, 0.404f, 0.067f, 0.133f, 0.330f } },
-    { { 17.7661f, 0.145624f, 14.9265f, 0.160186f, 19.8049f, 11.3587f, 0.291248f, 22.062f, 0.145624f, 8.15494f, 0.232998f, 4.95122f },
-      { 18.2648f, 0.737619f, 14.0499f, 16.8599f, 0.702494f, 14.4362f, 0.702494f, 18.6161f, 4.56621f, 1.93186f, 7.37619f, 1.75623f } },
+    { { 17.7661f, 0.145624f, 14.9265f, 0.160186f, 19.8049f, 11.3587f, 0.291248f, 22.062f, 0.145624f, 8.15494f,
+        0.232998f, 4.95122f },
+      { 18.2648f, 0.737619f, 14.0499f, 16.8599f, 0.702494f, 14.4362f, 0.702494f, 18.6161f, 4.56621f, 1.93186f, 7.37619f,
+        1.75623f } },
 };
 
 float pearson (const float* a, const float* b, int n)
 {
     double ma = 0, mb = 0;
-    for (int i = 0; i < n; ++i) { ma += a[i]; mb += b[i]; }
-    ma /= n; mb /= n;
+    for (int i = 0; i < n; ++i)
+    {
+        ma += a[i];
+        mb += b[i];
+    }
+    ma /= n;
+    mb /= n;
     double num = 0, da = 0, db = 0;
     for (int i = 0; i < n; ++i)
     {
@@ -51,15 +58,15 @@ std::string KeyResult::shortName() const { return std::string (noteName (tonic, 
 
 std::string KeyResult::camelot() const
 {
-    static constexpr int majorWheel[12] { 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1 };
-    static constexpr int minorWheel[12] { 5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10 };
+    static constexpr int majorWheel[12]{ 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1 };
+    static constexpr int minorWheel[12]{ 5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10 };
     return std::to_string (minor ? minorWheel[tonic] : majorWheel[tonic]) + (minor ? "A" : "B");
 }
 
 KeyResult KeyResult::relative() const
 {
     auto r = *this;
-    r.minor = ! minor;
+    r.minor = !minor;
     r.tonic = minor ? (tonic + 3) % 12 : (tonic + 9) % 12;
     return r;
 }
@@ -81,10 +88,10 @@ KeyResult detectKey (const std::vector<float>& x, int sr)
 
     // Harmonic pitch-class profile: each peak votes for itself and for the fundamentals it
     // could be a harmonic of (weight 0.6^(h-1)), spread over +-2/3 semitone with a cos^2 window.
-    std::array<double, 12> chroma {};
+    std::array<double, 12> chroma{};
     for (auto& fp : peaks.frames)
     {
-        std::array<double, 12> c {};
+        std::array<double, 12> c{};
         for (auto& p : fp)
             for (int h = 1; h <= 4; ++h)
             {
@@ -103,23 +110,31 @@ KeyResult detectKey (const std::vector<float>& x, int sr)
             }
         const double mx = *std::max_element (c.begin(), c.end());
         if (mx <= 0) continue;
-        for (int i = 0; i < 12; ++i) chroma[(size_t) i] += c[(size_t) i] / mx; // per-frame normalisation
+        for (int i = 0; i < 12; ++i)
+            chroma[(size_t) i] += c[(size_t) i] / mx; // per-frame normalisation
     }
 
-    std::array<float, 12> cf {};
-    for (int i = 0; i < 12; ++i) cf[(size_t) i] = (float) chroma[(size_t) i];
+    std::array<float, 12> cf{};
+    for (int i = 0; i < 12; ++i)
+        cf[(size_t) i] = (float) chroma[(size_t) i];
 
     // Correlate with all 24 keys for each profile, then vote.
-    struct Vote { int tonic; bool minor; float corr; };
+    struct Vote
+    {
+        int tonic;
+        bool minor;
+        float corr;
+    };
     std::vector<Vote> best;
     for (auto& prof : profiles)
     {
-        Vote v { 0, false, -2.0f };
+        Vote v{ 0, false, -2.0f };
         for (int mode = 0; mode < 2; ++mode)
             for (int t = 0; t < 12; ++t)
             {
                 float rotated[12];
-                for (int i = 0; i < 12; ++i) rotated[(i + t) % 12] = prof[mode][i];
+                for (int i = 0; i < 12; ++i)
+                    rotated[(i + t) % 12] = prof[mode][i];
                 const float r = pearson (cf.data(), rotated, 12);
                 if (r > v.corr) v = { t, mode == 1, r };
             }
@@ -134,7 +149,11 @@ KeyResult detectKey (const std::vector<float>& x, int sr)
         int votes = 0;
         float corr = 0;
         for (auto& o : best)
-            if (o.tonic == v.tonic && o.minor == v.minor) { ++votes; corr = std::max (corr, o.corr); }
+            if (o.tonic == v.tonic && o.minor == v.minor)
+            {
+                ++votes;
+                corr = std::max (corr, o.corr);
+            }
         if (votes > bestVotes || (votes == bestVotes && corr > bestCorr))
         {
             bestVotes = votes;
@@ -156,16 +175,18 @@ namespace
 TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
 {
     const double frameRate = (double) sr / dsp::onsetHop;
-    if (env.size() < 64) return {};  // too short to measure
+    if (env.size() < 64) return {}; // too short to measure
 
     // Autocorrelation over ~8 s of lags, so the comb below can compare up to 16 beats.
     const int maxLag = std::min ((int) env.size() - 1, (int) (frameRate * 8.0) + 2);
     std::vector<double> ac ((size_t) maxLag + 1, 0.0);
     for (int lag = 0; lag <= maxLag; ++lag)
-        for (std::size_t i = (size_t) lag; i < env.size(); ++i) ac[(size_t) lag] += (double) env[i] * env[i - (size_t) lag];
+        for (std::size_t i = (size_t) lag; i < env.size(); ++i)
+            ac[(size_t) lag] += (double) env[i] * env[i - (size_t) lag];
     if (ac[0] <= 0) return {};
 
-    auto acAt = [&] (double lag) {
+    auto acAt = [&] (double lag)
+    {
         const int i = (int) lag;
         if (i < 0 || i + 1 > maxLag) return 0.0;
         const double f = lag - i;
@@ -174,11 +195,13 @@ TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
     // Score a tempo by the autocorrelation at 1..beats beat periods (normalised per beat).
     // The coarse search uses 4 beats and a log-Gaussian prior centred on 120 BPM (one octave
     // wide) to pick the tempo octave; refinement uses up to 16 beats for a precise period.
-    auto score = [&] (double bpm, bool prior, int beats) {
+    auto score = [&] (double bpm, bool prior, int beats)
+    {
         const double lag = frameRate * 60.0 / bpm;
         double s = 0;
         int used = 0;
-        for (int k = 1; k <= beats && lag * k + 1 < maxLag; ++k, ++used) s += acAt (lag * k);
+        for (int k = 1; k <= beats && lag * k + 1 < maxLag; ++k, ++used)
+            s += acAt (lag * k);
         s /= std::max (used, 1);
         if (prior) s *= std::exp (-0.5 * std::pow (std::log2 (bpm / 120.0), 2));
         return s;
@@ -186,26 +209,37 @@ TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
 
     double bestBpm = 120, bestScore = -1;
     for (double bpm = 60; bpm <= 200; bpm += 0.5)
-        if (const double s = score (bpm, true, 4); s > bestScore) { bestScore = s; bestBpm = bpm; }
+        if (const double s = score (bpm, true, 4); s > bestScore)
+        {
+            bestScore = s;
+            bestBpm = bpm;
+        }
     // Refine to 0.01 BPM around the coarse peak (no prior: only the period matters now).
     double fine = bestBpm, fineScore = -1;
     for (double bpm = bestBpm - 1; bpm <= bestBpm + 1; bpm += 0.01)
     {
         const double s = score (bpm, false, 16);
-        if (s > fineScore) { fineScore = s; fine = bpm; }
+        if (s > fineScore)
+        {
+            fineScore = s;
+            fine = bpm;
+        }
     }
 
     return { (float) fine };
 }
 } // namespace
 
-TempoResult detectTempo (const std::vector<float>& x, int sr) { return tempoFromOnsets (dsp::onsetEnvelope (x, sr), sr); }
+TempoResult detectTempo (const std::vector<float>& x, int sr)
+{
+    return tempoFromOnsets (dsp::onsetEnvelope (x, sr), sr);
+}
 
 // ------------------------------------------------------------------------------------ loudness
 std::array<std::array<double, 5>, 2> kWeightingCoefficients (double fs)
 {
     // ITU-R BS.1770 K-weighting, derived for any sample rate (same design as pyloudnorm / libebur128).
-    std::array<std::array<double, 5>, 2> c {};
+    std::array<std::array<double, 5>, 2> c{};
     {
         const double G = 3.999843853973347, f0 = 1681.974450955533, Q = 0.7071752369554196;
         const double K = std::tan (std::numbers::pi * f0 / fs);
@@ -237,7 +271,7 @@ LoudnessResult measureLoudness (const std::vector<float>& left, const std::vecto
     for (int ch = 0; ch < 2; ++ch)
     {
         const auto& x = ch == 0 ? left : right;
-        double s1[2] {}, s2[2] {};
+        double s1[2]{}, s2[2]{};
         std::size_t i = 0;
         for (std::size_t k = 0; i < n; ++k)
         {
@@ -269,12 +303,22 @@ LoudnessResult measureLoudness (const std::vector<float>& left, const std::vecto
     auto lufs = [] (double power) { return -0.691 + 10.0 * std::log10 (std::max (power, 1e-20)); };
     double sumAbs = 0;
     int nAbs = 0;
-    for (double v : z) if (lufs (v) > -70.0) { sumAbs += v; ++nAbs; }
+    for (double v : z)
+        if (lufs (v) > -70.0)
+        {
+            sumAbs += v;
+            ++nAbs;
+        }
     if (nAbs == 0) return r;
     const double relGate = lufs (sumAbs / nAbs) - 10.0;
     double sum = 0;
     int cnt = 0;
-    for (double v : z) if (lufs (v) > -70.0 && lufs (v) > relGate) { sum += v; ++cnt; }
+    for (double v : z)
+        if (lufs (v) > -70.0 && lufs (v) > relGate)
+        {
+            sum += v;
+            ++cnt;
+        }
     r.integratedLufs = (float) lufs (sum / std::max (cnt, 1));
     return r;
 }
@@ -292,8 +336,10 @@ struct SongParts
     SongParts (const StereoAudio& mix, const StemMap& stems)
     {
         const std::size_t n = stems.empty() ? mix.size() : stems.begin()->second.size();
-        auto mono = [n] (std::vector<float>& dst, const StereoAudio& src) {
-            for (std::size_t i = 0; i < std::min (n, src.size()); ++i) dst[i] += 0.5f * (src.left[i] + src.right[i]);
+        auto mono = [n] (std::vector<float>& dst, const StereoAudio& src)
+        {
+            for (std::size_t i = 0; i < std::min (n, src.size()); ++i)
+                dst[i] += 0.5f * (src.left[i] + src.right[i]);
         };
         nonDrums.assign (n, 0.0f);
         if (stems.empty())
@@ -302,16 +348,24 @@ struct SongParts
             harmonic = bass = drums = nonDrums;
             return;
         }
-        for (auto* v : { &harmonic, &bass, &drums }) v->assign (n, 0.0f);
+        for (auto* v : { &harmonic, &bass, &drums })
+            v->assign (n, 0.0f);
         for (const auto& [stem, audio] : stems)
         {
             if (stem != Stem::Drums) mono (nonDrums, audio);
             switch (stem)
             {
-                case Stem::Vocals: break; // melody, not harmony
-                case Stem::Drums: mono (drums, audio); break;
-                case Stem::Bass: mono (bass, audio); break;
-                default: mono (harmonic, audio); break;
+            case Stem::Vocals:
+                break; // melody, not harmony
+            case Stem::Drums:
+                mono (drums, audio);
+                break;
+            case Stem::Bass:
+                mono (bass, audio);
+                break;
+            default:
+                mono (harmonic, audio);
+                break;
             }
         }
     }
@@ -323,15 +377,18 @@ std::vector<float> rhythmOnsets (const SongParts& parts)
 {
     const std::size_t n = parts.drums.size();
     double drumEnergy = 0;
-    for (float v : parts.drums) drumEnergy += (double) v * v;
+    for (float v : parts.drums)
+        drumEnergy += (double) v * v;
     if (n == 0 || std::sqrt (drumEnergy / (double) n) >= 1e-3) return dsp::onsetEnvelope (parts.drums, sampleRate);
     std::vector<float> rhythm (n);
-    for (std::size_t i = 0; i < n; ++i) rhythm[i] = parts.harmonic[i] + parts.bass[i];
+    for (std::size_t i = 0; i < n; ++i)
+        rhythm[i] = parts.harmonic[i] + parts.bass[i];
     return dsp::onsetEnvelope (rhythm, sampleRate);
 }
 
 /** The chords, from peaks and rhythm onsets worked out alongside each other. */
-ChordResult songChords (const SongParts& parts, const ChordPeaks& peaks, const std::vector<float>& onsets, float bpm, const KeyResult& key)
+ChordResult songChords (const SongParts& parts, const ChordPeaks& peaks, const std::vector<float>& onsets, float bpm,
+                        const KeyResult& key)
 {
     const double length = (double) parts.drums.size() / sampleRate;
     return detectChordsOnBeats (peaks, length, trackBeats (onsets, length, sampleRate, bpm), sampleRate, bpm, key);
@@ -345,7 +402,7 @@ SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness)
     auto key = std::async (std::launch::async, [&] { return detectKey (parts.nonDrums, sampleRate); });
     const auto peaks = chordPeaks (parts.harmonic, parts.bass, sampleRate);
     const auto rhythm = onsets.get();
-    SongAnalysis a { key.get(), tempoFromOnsets (rhythm, sampleRate), loudness, {} };
+    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), loudness, {} };
     a.chords = songChords (parts, peaks, rhythm, a.tempo.bpm, a.key);
     return a;
 }
@@ -363,7 +420,7 @@ SongAnalysis analyzeSong (const StereoAudio& mix, const StemMap& stems)
     auto loudness = std::async (std::launch::async, [&] { return measureLoudness (mix.left, mix.right, sampleRate); });
     const auto peaks = chordPeaks (parts.harmonic, parts.bass, sampleRate);
     const auto rhythm = onsets.get();
-    SongAnalysis a { key.get(), tempoFromOnsets (rhythm, sampleRate), loudness.get(), {} };
+    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), loudness.get(), {} };
     a.chords = songChords (parts, peaks, rhythm, a.tempo.bpm, a.key);
     return a;
 }

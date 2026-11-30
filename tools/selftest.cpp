@@ -1,6 +1,5 @@
 // juststem_cli's self-tests: `selftest` (separation), `midi-selftest` (MIDI) and `analyze-selftest`
 // (everything else in core/), on synthetic signals with known answers. See tools/cli.cpp for the commands.
-#include "cli.h"
 #include "../src/core/Analysis.h"
 #include "../src/core/Dsp.h"
 #include "../src/core/PitchShift.h"
@@ -12,6 +11,7 @@
 #include "../src/io/ToolInstaller.h"
 #include "../src/io/UpdateCheck.h"
 #include "../src/io/YouTube.h"
+#include "cli.h"
 
 #include <juce_core/juce_core.h>
 
@@ -31,10 +31,19 @@ using namespace juststem;
 static double siSdr (const std::vector<float>& est, const std::vector<float>& ref)
 {
     double dot = 0, rr = 0;
-    for (size_t i = 0; i < ref.size(); ++i) { dot += (double) est[i] * ref[i]; rr += (double) ref[i] * ref[i]; }
+    for (size_t i = 0; i < ref.size(); ++i)
+    {
+        dot += (double) est[i] * ref[i];
+        rr += (double) ref[i] * ref[i];
+    }
     const double a = dot / rr;
     double s = 0, e = 0;
-    for (size_t i = 0; i < ref.size(); ++i) { const double t = a * ref[i]; s += t * t; e += (est[i] - t) * (est[i] - t); }
+    for (size_t i = 0; i < ref.size(); ++i)
+    {
+        const double t = a * ref[i];
+        s += t * t;
+        e += (est[i] - t) * (est[i] - t);
+    }
     return 10.0 * std::log10 (s / e);
 }
 
@@ -42,7 +51,8 @@ static double siSdr (const std::vector<float>& est, const std::vector<float>& re
 static double rms (const std::vector<float>& x, std::size_t from, std::size_t to)
 {
     double e = 0;
-    for (std::size_t i = from; i < to; ++i) e += (double) x[i] * x[i];
+    for (std::size_t i = from; i < to; ++i)
+        e += (double) x[i] * x[i];
     return std::sqrt (e / (double) (to - from));
 }
 
@@ -50,7 +60,11 @@ static double rms (const std::vector<float>& x, std::size_t from, std::size_t to
 struct Noise
 {
     std::uint32_t seed;
-    double operator()() { seed = seed * 1664525u + 1013904223u; return (double) (seed >> 8) / (1 << 24) * 2 - 1; }
+    double operator()()
+    {
+        seed = seed * 1664525u + 1013904223u;
+        return (double) (seed >> 8) / (1 << 24) * 2 - 1;
+    }
 };
 
 int separationSelftest (const std::string& model, int seconds, float overlap)
@@ -59,26 +73,34 @@ int separationSelftest (const std::string& model, int seconds, float overlap)
     const int n = sampleRate * seconds;
     std::vector<float> drums ((size_t) n), bass ((size_t) n), keys ((size_t) n);
     std::uint32_t seed = 1;
-    auto rnd = [&] { seed = (seed * 1103515245u + 12345u) & 0x7fffffffu; return (double) seed / 0x7fffffff * 2 - 1; };
-    const int chords[4][4] { { 45, 57, 60, 64 }, { 41, 53, 57, 60 }, { 48, 55, 60, 64 }, { 43, 55, 59, 62 } };
+    auto rnd = [&]
+    {
+        seed = (seed * 1103515245u + 12345u) & 0x7fffffffu;
+        return (double) seed / 0x7fffffff * 2 - 1;
+    };
+    const int chords[4][4]{ { 45, 57, 60, 64 }, { 41, 53, 57, 60 }, { 48, 55, 60, 64 }, { 43, 55, 59, 62 } };
     for (int i = 0; i < n; ++i)
     {
         const double t = (double) i / sampleRate, b = std::fmod (t, 0.5), e8 = std::fmod (t, 0.25);
         const int bar = (int) std::floor (t / 0.5) % 4;
-        double d = b < 0.25 ? std::sin (2 * std::numbers::pi * (50 + 70 * std::exp (-b * 30)) * b) * std::exp (-b * 12) * 0.9 : 0;
+        double d = b < 0.25
+                       ? std::sin (2 * std::numbers::pi * (50 + 70 * std::exp (-b * 30)) * b) * std::exp (-b * 12) * 0.9
+                       : 0;
         if ((bar == 1 || bar == 3) && b < 0.15) d += rnd() * std::exp (-b * 25) * 0.5;
         if (e8 < 0.04) d += rnd() * std::exp (-e8 * 120) * 0.15;
         drums[(size_t) i] = (float) d;
         const int* c = chords[(int) std::floor (t / 2) % 4];
         const double f0 = 440 * std::pow (2.0, (c[0] - 69) / 12.0);
         double bs = 0;
-        for (int h = 1; h < 8; ++h) bs += std::sin (2 * std::numbers::pi * f0 * h * t) / h;
+        for (int h = 1; h < 8; ++h)
+            bs += std::sin (2 * std::numbers::pi * f0 * h * t) / h;
         bass[(size_t) i] = (float) (bs * 0.25 * (0.6 + 0.4 * std::exp (-b * 4)));
         double k = 0;
         for (int m = 1; m < 4; ++m)
         {
             const double f = 440 * std::pow (2.0, (c[m] - 69) / 12.0);
-            for (int h = 1; h < 6; ++h) k += std::sin (2 * std::numbers::pi * f * h * t) * std::exp (-h * 0.7);
+            for (int h = 1; h < 6; ++h)
+                k += std::sin (2 * std::numbers::pi * f * h * t) * std::exp (-h * 0.7);
         }
         keys[(size_t) i] = (float) (k * 0.07 * std::exp (-std::fmod (t, 1.0) * 3));
     }
@@ -93,60 +115,84 @@ int separationSelftest (const std::string& model, int seconds, float overlap)
 
     Separator sep (model, devCoremlCache());
     if (overlap > 0) sep.overlap = overlap;
-    std::atomic<bool> cancel { false };
+    std::atomic<bool> cancel{ false };
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     auto stems = sep.separate (mix, printProgress, cancel);
     const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
     std::fprintf (stderr, "\n");
 
-    auto mid = [] (const StereoAudio& s) { std::vector<float> m (s.size()); for (size_t i = 0; i < m.size(); ++i) m[i] = 0.5f * (s.left[i] + s.right[i]); return m; };
+    auto mid = [] (const StereoAudio& s)
+    {
+        std::vector<float> m (s.size());
+        for (size_t i = 0; i < m.size(); ++i)
+            m[i] = 0.5f * (s.left[i] + s.right[i]);
+        return m;
+    };
     std::vector<float> harm ((size_t) n, 0.0f), sum ((size_t) n, 0.0f);
     for (auto stem : { Stem::Piano, Stem::Other, Stem::Guitar })
     {
         auto m = mid (stems[stem]);
-        for (int i = 0; i < n; ++i) harm[(size_t) i] += m[(size_t) i];
+        for (int i = 0; i < n; ++i)
+            harm[(size_t) i] += m[(size_t) i];
     }
     for (auto& [_, s] : stems)
-        for (int i = 0; i < n; ++i) sum[(size_t) i] += s.left[(size_t) i];
+        for (int i = 0; i < n; ++i)
+            sum[(size_t) i] += s.left[(size_t) i];
 
-    std::printf ("separation on %s: %.1fs for %ds (%.2fx realtime)\n", backendName (sep.backend()), secs, seconds, seconds / secs);
-    std::printf ("  SI-SDR drums %.2f dB, bass %.2f dB, keys(piano+other+guitar) %.2f dB, sum-of-stems vs mix %.2f dB\n",
-                 siSdr (mid (stems[Stem::Drums]), drums), siSdr (mid (stems[Stem::Bass]), bass), siSdr (harm, keys), siSdr (sum, mix.left));
+    std::printf ("separation on %s: %.1fs for %ds (%.2fx realtime)\n", backendName (sep.backend()), secs, seconds,
+                 seconds / secs);
+    std::printf (
+        "  SI-SDR drums %.2f dB, bass %.2f dB, keys(piano+other+guitar) %.2f dB, sum-of-stems vs mix %.2f dB\n",
+        siSdr (mid (stems[Stem::Drums]), drums), siSdr (mid (stems[Stem::Bass]), bass), siSdr (harm, keys),
+        siSdr (sum, mix.left));
     return 0;
 }
 
 int analysisSelftest()
 {
     int failures = 0;
-    auto check = [&] (bool ok, const std::string& what) { std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str()); failures += ok ? 0 : 1; };
+    auto check = [&] (bool ok, const std::string& what)
+    {
+        std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
+        failures += ok ? 0 : 1;
+    };
 
     std::printf ("Loudness\n");
     {
         // ITU-R BS.1770 published 48 kHz coefficients.
         auto c = kWeightingCoefficients (48000);
-        const double ref[2][5] { { 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585 },
-                                 { 1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621 } };
+        const double ref[2][5]{ { 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241,
+                                  0.73248077421585 },
+                                { 1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621 } };
         double err = 0;
-        for (int s = 0; s < 2; ++s) for (int k = 0; k < 5; ++k) err = std::max (err, std::fabs (c[(size_t) s][(size_t) k] - ref[s][k]));
-        check (err < 1e-6, "K-weighting coefficients at 48 kHz match BS.1770 (max error " + juce::String (err, 9).toStdString() + ")");
+        for (int s = 0; s < 2; ++s)
+            for (int k = 0; k < 5; ++k)
+                err = std::max (err, std::fabs (c[(size_t) s][(size_t) k] - ref[s][k]));
+        check (err < 1e-6, "K-weighting coefficients at 48 kHz match BS.1770 (max error " +
+                               juce::String (err, 9).toStdString() + ")");
         for (double level : { -23.0, -33.0 })
         {
             const int n = sampleRate * 20;
             std::vector<float> l ((size_t) n), r;
             const double a = std::pow (10.0, level / 20.0);
-            for (int i = 0; i < n; ++i) l[(size_t) i] = (float) (a * std::sin (2 * std::numbers::pi * 1000.0 * i / sampleRate));
+            for (int i = 0; i < n; ++i)
+                l[(size_t) i] = (float) (a * std::sin (2 * std::numbers::pi * 1000.0 * i / sampleRate));
             r = l;
             auto res = measureLoudness (l, r, sampleRate);
-            check (std::fabs (res.integratedLufs - level) < 0.1, "EBU stereo 1 kHz sine at " + juce::String (level, 0).toStdString() + " dBFS -> "
-                       + juce::String (res.integratedLufs, 2).toStdString() + " LUFS (expected " + juce::String (level, 1).toStdString() + ")");
+            check (std::fabs (res.integratedLufs - level) < 0.1,
+                   "EBU stereo 1 kHz sine at " + juce::String (level, 0).toStdString() + " dBFS -> " +
+                       juce::String (res.integratedLufs, 2).toStdString() + " LUFS (expected " +
+                       juce::String (level, 1).toStdString() + ")");
         }
     }
 
     std::printf ("Resampler (48 kHz -> 44.1 kHz)\n");
     {
-        auto sine = [] (double freq, int rate, int n) {
+        auto sine = [] (double freq, int rate, int n)
+        {
             std::vector<float> x ((size_t) n);
-            for (int i = 0; i < n; ++i) x[(size_t) i] = (float) (0.5 * std::sin (2 * std::numbers::pi * freq * i / rate));
+            for (int i = 0; i < n; ++i)
+                x[(size_t) i] = (float) (0.5 * std::sin (2 * std::numbers::pi * freq * i / rate));
             return x;
         };
         const int n = 48000 * 4;
@@ -155,20 +201,24 @@ int analysisSelftest()
             const auto y = resample (sine (f, 48000, n), 48000, sampleRate);
             const auto ideal = sine (f, sampleRate, (int) y.size());
             std::vector<float> err (y.size());
-            for (size_t i = 0; i < y.size(); ++i) err[i] = y[i] - ideal[i];
+            for (size_t i = 0; i < y.size(); ++i)
+                err[i] = y[i] - ideal[i];
             const size_t a = 4410, b = y.size() - 4410; // skip the edges
             const double snr = 20 * std::log10 (rms (ideal, a, b) / rms (err, a, b));
-            check (snr > 70, juce::String (f, 0).toStdString() + " Hz sine matches the exact 44.1 kHz sine: " + juce::String (snr, 1).toStdString() + " dB (timing and gain exact)");
+            check (snr > 70, juce::String (f, 0).toStdString() + " Hz sine matches the exact 44.1 kHz sine: " +
+                                 juce::String (snr, 1).toStdString() + " dB (timing and gain exact)");
         }
         const auto alias = resample (sine (23000.0, 48000, n), 48000, sampleRate); // above 22.05 kHz: must vanish
         const double rejection = 20 * std::log10 (0.5 / std::sqrt (2.0) / rms (alias, 4410, alias.size() - 4410));
-        check (rejection > 70, "23 kHz tone (can't exist at 44.1 kHz) removed by " + juce::String (rejection, 1).toStdString() + " dB, no aliasing");
+        check (rejection > 70, "23 kHz tone (can't exist at 44.1 kHz) removed by " +
+                                   juce::String (rejection, 1).toStdString() + " dB, no aliasing");
     }
 
     std::printf ("Tuning on a click track (flat spectra)\n");
     {
         std::vector<float> clicks ((size_t) sampleRate * 2, 0.0f);
-        for (std::size_t i = 0; i < clicks.size(); i += (std::size_t) sampleRate / 2) clicks[i] = 0.9f;
+        for (std::size_t i = 0; i < clicks.size(); i += (std::size_t) sampleRate / 2)
+            clicks[i] = 0.9f;
         const auto key = detectKey (clicks, sampleRate);
         check (std::isfinite (key.tuningCents) && std::fabs (key.tuningCents) <= 50.0f,
                "tuning is a number: " + juce::String (key.tuningCents, 1).toStdString() + " cents");
@@ -178,13 +228,15 @@ int analysisSelftest()
     {
         int exact = 0, relativeOnly = 0;
         std::string misses;
-        auto tone = [] (std::vector<float>& x, int start, int len, int midi, float amp) {
+        auto tone = [] (std::vector<float>& x, int start, int len, int midi, float amp)
+        {
             const double f = 440 * std::pow (2.0, (midi - 69) / 12.0);
             for (int i = 0; i < len; ++i)
             {
                 const double t = (double) i / sampleRate;
                 double v = 0;
-                for (int h = 1; h <= 6; ++h) v += std::sin (2 * std::numbers::pi * f * h * t) * std::pow (0.55, h - 1);
+                for (int h = 1; h <= 6; ++h)
+                    v += std::sin (2 * std::numbers::pi * f * h * t) * std::pow (0.55, h - 1);
                 x[(size_t) (start + i)] += (float) (v * amp * std::exp (-t * 1.5));
             }
         };
@@ -192,22 +244,24 @@ int analysisSelftest()
             for (int tonic = 0; tonic < 12; ++tonic)
             {
                 // chord roots relative to tonic, and triad intervals
-                const int roots[4] { 0, 5, 7, 0 };
+                const int roots[4]{ 0, 5, 7, 0 };
                 const int len = sampleRate * 2;
                 std::vector<float> x ((size_t) len * 4, 0.0f);
                 for (int c = 0; c < 4; ++c)
                 {
                     const int root = 48 + tonic + roots[c];
                     const bool dominant = roots[c] == 7;
-                    const int third = (minor && ! dominant) ? 3 : 4;
-                    for (int iv : { 0, third, 7 }) tone (x, c * len, len, root + iv + 12, 0.15f);
+                    const int third = (minor && !dominant) ? 3 : 4;
+                    for (int iv : { 0, third, 7 })
+                        tone (x, c * len, len, root + iv + 12, 0.15f);
                     tone (x, c * len, len, root - 12, 0.2f); // bass
                 }
                 KeyResult truth;
                 truth.tonic = tonic;
                 truth.minor = minor;
                 auto k = detectKey (x, sampleRate);
-                if (k.tonic == truth.tonic && k.minor == truth.minor) ++exact;
+                if (k.tonic == truth.tonic && k.minor == truth.minor)
+                    ++exact;
                 else
                 {
                     const auto rel = truth.relative();
@@ -215,14 +269,14 @@ int analysisSelftest()
                     misses += " " + truth.shortName() + "->" + k.shortName();
                 }
             }
-        check (exact >= 22, "exact key " + std::to_string (exact) + "/24, relative-key confusions " + std::to_string (relativeOnly)
-                                + (misses.empty() ? "" : ", misses:" + misses));
+        check (exact >= 22, "exact key " + std::to_string (exact) + "/24, relative-key confusions " +
+                                std::to_string (relativeOnly) + (misses.empty() ? "" : ", misses:" + misses));
     }
 
     std::printf ("Tempo (drum loop: kick on 1 and 3, snare on 2 and 4, eighth-note hats)\n");
     {
-        Noise rnd { 7 };
-        const std::vector<double> tempos { 72.0, 90.0, 100.0, 115.0, 120.0, 128.0, 140.0, 160.0, 174.0 };
+        Noise rnd{ 7 };
+        const std::vector<double> tempos{ 72.0, 90.0, 100.0, 115.0, 120.0, 128.0, 140.0, 160.0, 174.0 };
         int rightOctave = 0;
         for (double bpm : tempos)
         {
@@ -237,69 +291,92 @@ int analysisSelftest()
                     {
                         const double t = (double) i / sampleRate;
                         double v = 0;
-                        if (half == 0 && b % 2 == 0) v += std::sin (2 * std::numbers::pi * (50 + 80 * std::exp (-t * 30)) * t) * std::exp (-t * 15) * 0.9; // kick
-                        if (half == 0 && b % 2 == 1) v += rnd() * std::exp (-t * 25) * 0.5;                                                // snare
-                        v += rnd() * std::exp (-t * 120) * 0.12;                                                                            // hat
+                        if (half == 0 && b % 2 == 0)
+                            v += std::sin (2 * std::numbers::pi * (50 + 80 * std::exp (-t * 30)) * t) *
+                                 std::exp (-t * 15) * 0.9;                                  // kick
+                        if (half == 0 && b % 2 == 1) v += rnd() * std::exp (-t * 25) * 0.5; // snare
+                        v += rnd() * std::exp (-t * 120) * 0.12;                            // hat
                         x[(size_t) (s0 + i)] += (float) v;
                     }
                 }
             auto r = detectTempo (x, sampleRate);
             // Tempo octave is ambiguous (the UI always shows half / double); the period must be precise.
             double best = r.bpm, err = 1e9;
-            for (double f : { 0.5, 1.0, 2.0 }) if (std::fabs (r.bpm * f - bpm) < err) { err = std::fabs (r.bpm * f - bpm); best = r.bpm * f; }
+            for (double f : { 0.5, 1.0, 2.0 })
+                if (std::fabs (r.bpm * f - bpm) < err)
+                {
+                    err = std::fabs (r.bpm * f - bpm);
+                    best = r.bpm * f;
+                }
             const bool sameOctave = std::fabs (r.bpm - bpm) < 0.5;
             rightOctave += sameOctave ? 1 : 0;
-            check (err < 0.2, juce::String (bpm, 0).toStdString() + " BPM -> " + juce::String (r.bpm, 2).toStdString()
-                                  + (sameOctave ? "" : " (octave: " + juce::String (best, 2).toStdString() + " via half/double)"));
+            check (err < 0.2,
+                   juce::String (bpm, 0).toStdString() + " BPM -> " + juce::String (r.bpm, 2).toStdString() +
+                       (sameOctave ? "" : " (octave: " + juce::String (best, 2).toStdString() + " via half/double)"));
         }
         // The octave guess can't be right for every tempo (72 reads as 144, 174 as 87: both are
         // legitimate feels), so guard against regressions instead: at least as many right as today.
         constexpr int minRightOctave = 7;
-        check (rightOctave >= minRightOctave, "octave right for " + std::to_string (rightOctave) + " of "
-                                                  + std::to_string (tempos.size()) + " tempos (need " + std::to_string (minRightOctave) + ")");
+        check (rightOctave >= minRightOctave, "octave right for " + std::to_string (rightOctave) + " of " +
+                                                  std::to_string (tempos.size()) + " tempos (need " +
+                                                  std::to_string (minRightOctave) + ")");
     }
     std::printf ("Beats and chords (synthetic band: drums, bass, re-struck chords; 7ths, sus, dim, slash chords)\n");
     {
         // A 16-bar progression in C major, two chords per bar where marked. {root, quality, bass, beats}
-        struct Truth { int root; ChordQuality q; int bass; int beats; };
-        using Q = ChordQuality;
-        const std::vector<Truth> song {
-            { 0, Q::Major, -1, 4 }, { 9, Q::Minor7, -1, 4 }, { 5, Q::Major7, -1, 4 }, { 7, Q::Dominant7, -1, 4 },
-            { 0, Q::Major, 4, 4 }, { 2, Q::Minor, -1, 4 }, { 7, Q::Sus4, -1, 2 }, { 7, Q::Major, -1, 2 }, { 0, Q::Major, -1, 4 },
-            { 5, Q::Major, -1, 4 }, { 11, Q::Diminished, -1, 4 }, { 4, Q::Minor, -1, 4 }, { 9, Q::Minor, -1, 4 },
-            { 2, Q::Sus2, -1, 4 }, { 2, Q::Minor7, -1, 2 }, { 7, Q::Dominant7, -1, 2 }, { 0, Q::Major, -1, 4 }, { 0, Q::Major, -1, 4 },
-            { 9, Q::Minor, -1, 4 }, { 5, Q::Major, 9, 4 },
+        struct Truth
+        {
+            int root;
+            ChordQuality q;
+            int bass;
+            int beats;
         };
-        static constexpr int iv[8][4] { { 0, 4, 7, -1 }, { 0, 3, 7, -1 }, { 0, 4, 7, 10 }, { 0, 4, 7, 11 },
-                                        { 0, 3, 7, 10 }, { 0, 2, 7, -1 }, { 0, 5, 7, -1 }, { 0, 3, 6, -1 } };
-        auto note = [] (std::vector<float>& x, double t0, double len, int midi, float amp, int partials, double decay) {
+        using Q = ChordQuality;
+        const std::vector<Truth> song{
+            { 0, Q::Major, -1, 4 }, { 9, Q::Minor7, -1, 4 }, { 5, Q::Major7, -1, 4 },      { 7, Q::Dominant7, -1, 4 },
+            { 0, Q::Major, 4, 4 },  { 2, Q::Minor, -1, 4 },  { 7, Q::Sus4, -1, 2 },        { 7, Q::Major, -1, 2 },
+            { 0, Q::Major, -1, 4 }, { 5, Q::Major, -1, 4 },  { 11, Q::Diminished, -1, 4 }, { 4, Q::Minor, -1, 4 },
+            { 9, Q::Minor, -1, 4 }, { 2, Q::Sus2, -1, 4 },   { 2, Q::Minor7, -1, 2 },      { 7, Q::Dominant7, -1, 2 },
+            { 0, Q::Major, -1, 4 }, { 0, Q::Major, -1, 4 },  { 9, Q::Minor, -1, 4 },       { 5, Q::Major, 9, 4 },
+        };
+        static constexpr int iv[8][4]{ { 0, 4, 7, -1 }, { 0, 3, 7, -1 }, { 0, 4, 7, 10 }, { 0, 4, 7, 11 },
+                                       { 0, 3, 7, 10 }, { 0, 2, 7, -1 }, { 0, 5, 7, -1 }, { 0, 3, 6, -1 } };
+        auto note = [] (std::vector<float>& x, double t0, double len, int midi, float amp, int partials, double decay)
+        {
             const double f = 440 * std::pow (2.0, (midi - 69) / 12.0);
             const auto s0 = (std::size_t) (t0 * sampleRate);
             for (std::size_t i = 0; i < (std::size_t) (len * sampleRate) && s0 + i < x.size(); ++i)
             {
                 const double t = (double) i / sampleRate;
                 double v = 0;
-                for (int h = 1; h <= partials; ++h) v += std::sin (2 * std::numbers::pi * f * h * t) * std::pow (0.5, h - 1);
+                for (int h = 1; h <= partials; ++h)
+                    v += std::sin (2 * std::numbers::pi * f * h * t) * std::pow (0.5, h - 1);
                 x[s0 + i] += (float) (v * amp * std::exp (-t * decay) * std::min (1.0, t * 200));
             }
         };
         int totalBeats = 0;
-        for (auto& c : song) totalBeats += c.beats;
+        for (auto& c : song)
+            totalBeats += c.beats;
         for (int transpose : { 0, 3, 6, 9 })
             for (double bpm : { 96.0, 124.0 })
             {
-                const double beat = 60.0 / bpm, offset = 0.61; // music starts after a short silence, a pickup beat first
+                const double beat = 60.0 / bpm,
+                             offset = 0.61; // music starts after a short silence, a pickup beat first
                 const double length = offset + (totalBeats + 1) * beat + 1.0;
-                std::vector<float> harmonic ((std::size_t) (length * sampleRate), 0.0f), bass = harmonic, drums = harmonic;
-                Noise rnd { 11 };
+                std::vector<float> harmonic ((std::size_t) (length * sampleRate), 0.0f), bass = harmonic,
+                                                                                         drums = harmonic;
+                Noise rnd{ 11 };
                 for (int b = 0; b <= totalBeats; ++b) // drums: kick on 1 and 3, snare on 2 and 4 (beat 0 is the pickup)
                 {
                     const auto s0 = (std::size_t) ((offset + b * beat) * sampleRate);
                     for (std::size_t i = 0; i < (std::size_t) sampleRate / 5 && s0 + i < drums.size(); ++i)
                     {
                         const double t = (double) i / sampleRate;
-                        drums[s0 + i] += (float) ((b % 2 == 1) ? std::sin (2 * std::numbers::pi * (50 + 80 * std::exp (-t * 30)) * t) * std::exp (-t * 15) * 0.9
-                                                               : rnd() * std::exp (-t * 25) * 0.5);
+                        drums[s0 + i] +=
+                            (float) ((b % 2 == 1)
+                                         ? std::sin (2 * std::numbers::pi * (50 + 80 * std::exp (-t * 30)) * t) *
+                                               std::exp (-t * 15) * 0.9
+                                         : rnd() * std::exp (-t * 25) * 0.5);
                     }
                 }
                 double t = offset + beat; // bar 1 starts after the pickup beat
@@ -311,10 +388,14 @@ int analysisSelftest()
                     const int root = c.root + transpose;
                     for (int k = 0; k < c.beats; ++k)
                     {
-                        for (int i : iv[(int) c.q]) if (i >= 0) note (harmonic, t + k * beat, beat, 60 + (root + i) % 12, 0.12f, 5, 2.5);
-                        if (k % 2 == 0) note (bass, t + k * beat, 2 * beat, 36 + ((c.bass >= 0 ? c.bass : c.root) + transpose) % 12, 0.35f, 3, 1.0);
+                        for (int i : iv[(int) c.q])
+                            if (i >= 0) note (harmonic, t + k * beat, beat, 60 + (root + i) % 12, 0.12f, 5, 2.5);
+                        if (k % 2 == 0)
+                            note (bass, t + k * beat, 2 * beat, 36 + ((c.bass >= 0 ? c.bass : c.root) + transpose) % 12,
+                                  0.35f, 3, 1.0);
                     }
-                    truth.segments.push_back ({ t, t + c.beats * beat, { root % 12, c.q, c.bass >= 0 ? (c.bass + transpose) % 12 : -1 } });
+                    truth.segments.push_back (
+                        { t, t + c.beats * beat, { root % 12, c.q, c.bass >= 0 ? (c.bass + transpose) % 12 : -1 } });
                     t += c.beats * beat;
                 }
                 auto tempo = detectTempo (drums, sampleRate).bpm;
@@ -327,7 +408,8 @@ int analysisSelftest()
                 for (int b = 0; b <= totalBeats; ++b)
                 {
                     double best = 1e9;
-                    for (double d : r.beats) if (std::fabs (d - (offset + b * beat)) < std::fabs (best)) best = d - (offset + b * beat);
+                    for (double d : r.beats)
+                        if (std::fabs (d - (offset + b * beat)) < std::fabs (best)) best = d - (offset + b * beat);
                     worst = std::max (worst, std::fabs (best));
                     bias += best / (totalBeats + 1);
                 }
@@ -340,7 +422,11 @@ int analysisSelftest()
                         if (i < 0) continue;
                         const auto& c = r.segments[(size_t) i].chord;
                         same += c == seg.chord;
-                        auto minorish = [] (ChordQuality q) { return q == ChordQuality::Minor || q == ChordQuality::Minor7 || q == ChordQuality::Diminished; };
+                        auto minorish = [] (ChordQuality q)
+                        {
+                            return q == ChordQuality::Minor || q == ChordQuality::Minor7 ||
+                                   q == ChordQuality::Diminished;
+                        };
                         sameTriad += c.root == seg.chord.root && minorish (c.quality) == minorish (seg.chord.quality);
                     }
                 // The bar line: the first downbeat is beat 1 of bar 1 (after the pickup).
@@ -352,11 +438,12 @@ int analysisSelftest()
                     barOk = std::fabs (bars - std::round (bars)) * 4 * beat < 0.05;
                 }
                 const auto label = key.name() + " at " + std::to_string ((int) bpm) + " BPM: ";
-                check (worst < 0.035, label + "beats within " + std::to_string ((int) std::round (worst * 1000)) + " ms (average "
-                                            + std::to_string ((int) std::round (bias * 1000)) + " ms)");
+                check (worst < 0.035, label + "beats within " + std::to_string ((int) std::round (worst * 1000)) +
+                                          " ms (average " + std::to_string ((int) std::round (bias * 1000)) + " ms)");
                 check (barOk, label + "bar lines found");
-                check (same >= 0.85 * samples, label + "exact chords " + std::to_string (100 * same / samples) + "%, root+major/minor "
-                                                   + std::to_string (100 * sameTriad / samples) + "%");
+                check (same >= 0.85 * samples, label + "exact chords " + std::to_string (100 * same / samples) +
+                                                   "%, root+major/minor " + std::to_string (100 * sameTriad / samples) +
+                                                   "%");
                 if (transpose == 0 && bpm == 96.0) std::printf ("%s", chordChart (r, length, key).c_str());
 
                 if (transpose == 0)
@@ -366,21 +453,28 @@ int analysisSelftest()
                     StemMap stems;
                     stems[Stem::Piano] = { harmonic, harmonic };
                     stems[Stem::Bass] = { bass, bass };
-                    stems[Stem::Drums] = { std::vector<float> (harmonic.size(), 0.0f), std::vector<float> (harmonic.size(), 0.0f) };
-                    StereoAudio mixNoDrums { harmonic, harmonic };
-                    for (std::size_t i = 0; i < bass.size(); ++i) { mixNoDrums.left[i] += bass[i]; mixNoDrums.right[i] += bass[i]; }
+                    stems[Stem::Drums] = { std::vector<float> (harmonic.size(), 0.0f),
+                                           std::vector<float> (harmonic.size(), 0.0f) };
+                    StereoAudio mixNoDrums{ harmonic, harmonic };
+                    for (std::size_t i = 0; i < bass.size(); ++i)
+                    {
+                        mixNoDrums.left[i] += bass[i];
+                        mixNoDrums.right[i] += bass[i];
+                    }
                     const auto a = analyzeSong (mixNoDrums, stems);
                     double err = 1e9;
-                    for (double f : { 0.5, 1.0, 2.0 }) err = std::min (err, std::fabs (a.tempo.bpm * f - bpm));
+                    for (double f : { 0.5, 1.0, 2.0 })
+                        err = std::min (err, std::fabs (a.tempo.bpm * f - bpm));
                     check (err < 0.5 && a.chords.beats.size() > (size_t) totalBeats / 2,
-                           label + "no drums: tempo " + juce::String (a.tempo.bpm, 2).toStdString() + " BPM from the other instruments");
+                           label + "no drums: tempo " + juce::String (a.tempo.bpm, 2).toStdString() +
+                               " BPM from the other instruments");
                 }
             }
         KeyResult eb;
         eb.tonic = 3;
-        const Chord bbOverD { 10, ChordQuality::Major, 2 };
-        check (chordName (bbOverD, eb) == "Bb/D" && chordName (bbOverD, eb, 1) == "B/D#" && chordName ({ 6, ChordQuality::Minor7, -1 }, eb) == "Gbm7"
-                   && chordName ({}, eb) == "N.C.",
+        const Chord bbOverD{ 10, ChordQuality::Major, 2 };
+        check (chordName (bbOverD, eb) == "Bb/D" && chordName (bbOverD, eb, 1) == "B/D#" &&
+                   chordName ({ 6, ChordQuality::Minor7, -1 }, eb) == "Gbm7" && chordName ({}, eb) == "N.C.",
                "chord spelling: Bb/D in Eb, B/D# up a semitone, N.C.");
     }
 
@@ -390,7 +484,8 @@ int analysisSelftest()
         const int n = sampleRate * 60;
         StereoAudio x;
         x.left.assign ((size_t) n, 0.0f);
-        for (int i = sampleRate; i < n; ++i) x.left[(size_t) i] = 0.3f * (float) std::sin (2 * std::numbers::pi * 440.0 * i / sampleRate);
+        for (int i = sampleRate; i < n; ++i)
+            x.left[(size_t) i] = 0.3f * (float) std::sin (2 * std::numbers::pi * 440.0 * i / sampleRate);
         x.right = x.left;
         auto freqAt = [] (const std::vector<float>& v, int from) { // FFT peak with parabolic interpolation
             constexpr int fftN = 32768;
@@ -410,59 +505,81 @@ int analysisSelftest()
             const double cents = 1200 * std::log2 (got / want);
             // Timing: where the output first reaches half its level, versus 1.0 s.
             std::size_t onset = 0;
-            while (onset < y.size() && std::fabs (y.left[onset]) < 0.15f) ++onset;
+            while (onset < y.size() && std::fabs (y.left[onset]) < 0.15f)
+                ++onset;
             const double offsetMs = ((double) onset / sampleRate - 1.0) * 1000;
-            const double gainDb = 20 * std::log10 (rms (y.left, (size_t) sampleRate * 10, (size_t) sampleRate * 50) / rms (x.left, (size_t) sampleRate * 10, (size_t) sampleRate * 50));
+            const double gainDb = 20 * std::log10 (rms (y.left, (size_t) sampleRate * 10, (size_t) sampleRate * 50) /
+                                                   rms (x.left, (size_t) sampleRate * 10, (size_t) sampleRate * 50));
             check (std::fabs (cents) < 5 && std::fabs (offsetMs) < 15 && std::fabs (gainDb) < 1.5,
-                   (semis > 0 ? "+" : "") + std::to_string (semis) + " semitones: " + juce::String (got, 1).toStdString() + " Hz (want "
-                       + juce::String (want, 1).toStdString() + ", " + juce::String (cents, 1).toStdString() + " cents), starts "
-                       + juce::String (offsetMs, 1).toStdString() + " ms off, level " + juce::String (gainDb, 2).toStdString() + " dB, "
-                       + std::to_string ((int) (60000.0 / ms)) + "x realtime");
+                   (semis > 0 ? "+" : "") + std::to_string (semis) +
+                       " semitones: " + juce::String (got, 1).toStdString() + " Hz (want " +
+                       juce::String (want, 1).toStdString() + ", " + juce::String (cents, 1).toStdString() +
+                       " cents), starts " + juce::String (offsetMs, 1).toStdString() + " ms off, level " +
+                       juce::String (gainDb, 2).toStdString() + " dB, " + std::to_string ((int) (60000.0 / ms)) +
+                       "x realtime");
         }
     }
 
     std::printf ("Headroom before saving\n");
     {
         // A sine per stem; vocals and drums in phase make the full mix peak at 1.2.
-        auto sine = [] (float amp) {
+        auto sine = [] (float amp)
+        {
             StereoAudio a;
-            for (int i = 0; i < sampleRate / 10; ++i) a.left.push_back (amp * (float) std::sin (2 * std::numbers::pi * 441.0 * i / sampleRate));
+            for (int i = 0; i < sampleRate / 10; ++i)
+                a.left.push_back (amp * (float) std::sin (2 * std::numbers::pi * 441.0 * i / sampleRate));
             a.right = a.left;
             return a;
         };
-        auto peakOf = [] (const std::vector<float>& x) { float p = 0; for (float v : x) p = std::max (p, std::abs (v)); return p; };
+        auto peakOf = [] (const std::vector<float>& x)
+        {
+            float p = 0;
+            for (float v : x)
+                p = std::max (p, std::abs (v));
+            return p;
+        };
         const float ceiling = std::pow (10.0f, -0.1f / 20.0f);
 
-        StemMap loud { { Stem::Vocals, sine (0.5f) }, { Stem::Drums, sine (0.7f) }, { Stem::Bass, sine (0.0f) } };
+        StemMap loud{ { Stem::Vocals, sine (0.5f) }, { Stem::Drums, sine (0.7f) }, { Stem::Bass, sine (0.0f) } };
         const float db = fitUnderFullScale (loud);
         std::vector<float> mix (loud.at (Stem::Vocals).left.size());
-        for (const auto& [stem, a] : loud) for (std::size_t i = 0; i < mix.size(); ++i) mix[i] += a.left[i];
+        for (const auto& [stem, a] : loud)
+            for (std::size_t i = 0; i < mix.size(); ++i)
+                mix[i] += a.left[i];
         const float ratio = peakOf (loud.at (Stem::Drums).left) / peakOf (loud.at (Stem::Vocals).left);
-        check (peakOf (mix) <= ceiling * 1.0001f && peakOf (mix) > ceiling * 0.999f && std::fabs (ratio - 1.4f) < 1e-4f
-                   && std::fabs (db - 20.0f * std::log10 (ceiling / 1.2f)) < 0.01f,
-               "a full mix over full scale: every stem lowered by " + juce::String (-db, 2).toStdString() + " dB, balance kept");
+        check (peakOf (mix) <= ceiling * 1.0001f && peakOf (mix) > ceiling * 0.999f &&
+                   std::fabs (ratio - 1.4f) < 1e-4f && std::fabs (db - 20.0f * std::log10 (ceiling / 1.2f)) < 0.01f,
+               "a full mix over full scale: every stem lowered by " + juce::String (-db, 2).toStdString() +
+                   " dB, balance kept");
 
         // Vocals against the drums: the full mix is quiet, but the instrumental (the drums) peaks at 1.1.
         auto against = sine (-1.1f);
-        StemMap cancel { { Stem::Vocals, against }, { Stem::Drums, sine (1.1f) } };
+        StemMap cancel{ { Stem::Vocals, against }, { Stem::Drums, sine (1.1f) } };
         fitUnderFullScale (cancel);
-        check (peakOf (cancel.at (Stem::Drums).left) <= ceiling * 1.0001f, "an instrumental over full scale is caught too");
+        check (peakOf (cancel.at (Stem::Drums).left) <= ceiling * 1.0001f,
+               "an instrumental over full scale is caught too");
 
-        StemMap quiet { { Stem::Vocals, sine (0.4f) }, { Stem::Drums, sine (0.4f) } };
+        StemMap quiet{ { Stem::Vocals, sine (0.4f) }, { Stem::Drums, sine (0.4f) } };
         const auto before = quiet.at (Stem::Vocals).left;
-        check (fitUnderFullScale (quiet) == 0.0f && quiet.at (Stem::Vocals).left == before, "stems that fit are left alone");
+        check (fitUnderFullScale (quiet) == 0.0f && quiet.at (Stem::Vocals).left == before,
+               "stems that fit are left alone");
     }
 
     std::printf ("Gapless MP3 with cover art over 64 KB\n");
     {
         // Minimal 48 kHz 128 kbps stereo MPEG-1 Layer III frames (384 bytes each).
-        auto makeFrame = [] {
+        auto makeFrame = []
+        {
             std::string f (384, '\0');
-            f[0] = '\xff'; f[1] = '\xfb'; f[2] = '\x94'; f[3] = '\x00';
+            f[0] = '\xff';
+            f[1] = '\xfb';
+            f[2] = '\x94';
+            f[3] = '\x00';
             return f;
         };
         std::string frames;
-        for (int i = 0; i < 11; ++i) frames += makeFrame();
+        for (int i = 0; i < 11; ++i)
+            frames += makeFrame();
 
         auto infoFrame = makeFrame();
         // After 4-byte header + 32-byte stereo side info: "Info" + flags (frame count) + 11 frames.
@@ -471,12 +588,15 @@ int analysisSelftest()
         infoFrame[47] = 11;
         // LAME tag starts at byte 48: 9-byte encoder + 12 bytes + 3-byte (delay=576, padding=1728).
         infoFrame.replace (48, 9, "LAME3.100");
-        infoFrame[69] = 0x24; infoFrame[70] = 0x06; infoFrame[71] = '\xc0';
+        infoFrame[69] = 0x24;
+        infoFrame[70] = 0x06;
+        infoFrame[71] = '\xc0';
 
         // 200,000-byte ID3v2.3 tag (synchsafe size = 0x00030D40 -> 0x00, 0x0c, 0x1a, 0x40).
         constexpr std::uint32_t id3Payload = 200000;
         std::string id3 ("ID3\x03\x00\x00", 6);
-        for (int shift = 21; shift >= 0; shift -= 7) id3.push_back ((char) ((id3Payload >> shift) & 0x7f));
+        for (int shift = 21; shift >= 0; shift -= 7)
+            id3.push_back ((char) ((id3Payload >> shift) & 0x7f));
         id3.append (id3Payload, '\0');
 
         const auto plainFile = juce::File::createTempFile (".mp3");
@@ -495,43 +615,63 @@ int analysisSelftest()
         taggedFile.deleteFile();
         artFile.deleteFile();
         check (taggedLen < plainLen && artLen == taggedLen,
-               "encoder delay and padding are read past a 200 KB ID3v2 tag (" + std::to_string (artLen)
-                   + " samples == " + std::to_string (taggedLen) + ", plain " + std::to_string (plainLen) + ")");
+               "encoder delay and padding are read past a 200 KB ID3v2 tag (" + std::to_string (artLen) +
+                   " samples == " + std::to_string (taggedLen) + ", plain " + std::to_string (plainLen) + ")");
     }
 
     std::printf ("Damaged M4A files\n");
     {
         // Minimal MP4 boxes: big-endian sizes, then the type and payload.
-        const auto u32 = [] (std::uint32_t v) { return std::string { (char) (v >> 24), (char) (v >> 16), (char) (v >> 8), (char) v }; };
-        const auto box = [&] (const char* type, const std::string& payload) { return u32 ((std::uint32_t) payload.size() + 8) + type + payload; };
+        const auto u32 = [] (std::uint32_t v)
+        { return std::string{ (char) (v >> 24), (char) (v >> 16), (char) (v >> 8), (char) v }; };
+        const auto box = [&] (const char* type, const std::string& payload)
+        { return u32 ((std::uint32_t) payload.size() + 8) + type + payload; };
         const auto zeros = [] (std::size_t n) { return std::string (n, '\0'); };
-        const auto esds = box ("esds", zeros (4) + "\x03\x19" + zeros (3) + "\x04\x11\x40" + zeros (12) + "\x05\x02\x12\x10");
+        const auto esds =
+            box ("esds", zeros (4) + "\x03\x19" + zeros (3) + "\x04\x11\x40" + zeros (12) + "\x05\x02\x12\x10");
         const auto stsd = box ("stsd", zeros (4) + u32 (1) + box ("mp4a", zeros (28) + esds));
-        const auto trak = [&] (const std::string& sampleTable) {
-            return box ("trak", box ("tkhd", zeros (12) + u32 (1) + zeros (8))
-                                    + box ("mdia", box ("mdhd", zeros (12) + u32 (44100) + zeros (4))
-                                                       + box ("hdlr", zeros (8) + "soun" + zeros (13))
-                                                       + box ("minf", box ("stbl", stsd + sampleTable))));
+        const auto trak = [&] (const std::string& sampleTable)
+        {
+            return box ("trak", box ("tkhd", zeros (12) + u32 (1) + zeros (8)) +
+                                    box ("mdia", box ("mdhd", zeros (12) + u32 (44100) + zeros (4)) +
+                                                     box ("hdlr", zeros (8) + "soun" + zeros (13)) +
+                                                     box ("minf", box ("stbl", stsd + sampleTable))));
         };
         const auto ftyp = box ("ftyp", "M4A " + zeros (4) + "M4A ");
         const auto many = 0xffffffffu; // frames claimed: about 4 billion, of 1 byte each
-        const std::pair<const char*, std::string> files[] {
-            { "classic (stsz)", ftyp + box ("moov", trak (box ("stsz", zeros (4) + u32 (1) + u32 (many)) + box ("stco", zeros (4) + u32 (1) + u32 (0))
-                                                          + box ("stsc", zeros (4) + u32 (1) + u32 (1) + u32 (many) + u32 (1)))) },
-            { "fragmented (trun)", ftyp + box ("moov", trak ({}) + box ("mvex", box ("trex", zeros (4) + u32 (1) + zeros (8) + u32 (1) + zeros (4))))
-                                       + box ("moof", box ("traf", box ("tfhd", zeros (4) + u32 (1)) + box ("trun", zeros (4) + u32 (many)))) },
-            { "after 2 MB free box", ftyp + box ("free", zeros (2 << 20))
-                                          + box ("moov", trak (box ("stsz", zeros (4) + u32 (1) + u32 (many)) + box ("stco", zeros (4) + u32 (1) + u32 (0))
-                                                               + box ("stsc", zeros (4) + u32 (1) + u32 (1) + u32 (many) + u32 (1)))) },
+        const std::pair<const char*, std::string> files[]{
+            { "classic (stsz)",
+              ftyp + box ("moov", trak (box ("stsz", zeros (4) + u32 (1) + u32 (many)) +
+                                        box ("stco", zeros (4) + u32 (1) + u32 (0)) +
+                                        box ("stsc", zeros (4) + u32 (1) + u32 (1) + u32 (many) + u32 (1)))) },
+            { "fragmented (trun)",
+              ftyp +
+                  box ("moov",
+                       trak ({}) + box ("mvex", box ("trex", zeros (4) + u32 (1) + zeros (8) + u32 (1) + zeros (4)))) +
+                  box ("moof",
+                       box ("traf", box ("tfhd", zeros (4) + u32 (1)) + box ("trun", zeros (4) + u32 (many)))) },
+            { "after 2 MB free box",
+              ftyp + box ("free", zeros (2 << 20)) +
+                  box ("moov", trak (box ("stsz", zeros (4) + u32 (1) + u32 (many)) +
+                                     box ("stco", zeros (4) + u32 (1) + u32 (0)) +
+                                     box ("stsc", zeros (4) + u32 (1) + u32 (1) + u32 (many) + u32 (1)))) },
         };
         const auto file = juce::File::createTempFile (".m4a");
         for (const auto& [name, bytes] : files)
         {
             file.replaceWithData (bytes.data(), bytes.size());
             std::string error;
-            try { decodeM4a (file, maxSongSeconds); }
-            catch (const std::exception& e) { error = e.what(); }
-            check (error == songTooLong().what(), std::string (name) + ", claiming 4 billion frames, is refused before they're read: \"" + error + "\"");
+            try
+            {
+                decodeM4a (file, maxSongSeconds);
+            }
+            catch (const std::exception& e)
+            {
+                error = e.what();
+            }
+            check (error == songTooLong().what(),
+                   std::string (name) + ", claiming 4 billion frames, is refused before they're read: \"" + error +
+                       "\"");
         }
         file.deleteFile();
     }
@@ -540,17 +680,24 @@ int analysisSelftest()
     {
         // Minimal 44-byte PCM WAV with sampleRate = 4,000,000,000 Hz and data chunk = 0xe0000000 bytes:
         // lengthInSamples / sampleRate is under 1 s, so without a sample-rate cap lengthInSamples overflows int.
-        auto le16 = [] (std::uint16_t v) { return std::string { (char) v, (char) (v >> 8) }; };
-        auto le32 = [] (std::uint32_t v) { return std::string { (char) v, (char) (v >> 8), (char) (v >> 16), (char) (v >> 24) }; };
-        const std::string badWav = "RIFF" + le32 (36 + 16) + "WAVEfmt " + le32 (16) + le16 (1) + le16 (2)
-                                 + le32 (4'000'000'000u) + le32 (4'000'000'000u) + le16 (4) + le16 (16)
-                                 + "data" + le32 (0xe0000000u) + std::string (16, '\0');
+        auto le16 = [] (std::uint16_t v) { return std::string{ (char) v, (char) (v >> 8) }; };
+        auto le32 = [] (std::uint32_t v)
+        { return std::string{ (char) v, (char) (v >> 8), (char) (v >> 16), (char) (v >> 24) }; };
+        const std::string badWav = "RIFF" + le32 (36 + 16) + "WAVEfmt " + le32 (16) + le16 (1) + le16 (2) +
+                                   le32 (4'000'000'000u) + le32 (4'000'000'000u) + le16 (4) + le16 (16) + "data" +
+                                   le32 (0xe0000000u) + std::string (16, '\0');
         const auto wavFile = juce::File::createTempFile (".wav");
         wavFile.replaceWithData (badWav.data(), badWav.size());
         std::string wavErr;
-        try { loadAudioFile (wavFile, maxSongSeconds); }
-        catch (const std::exception& e) { wavErr = e.what(); }
-        check (wavErr.find ("sample rate") != std::string::npos || ! wavErr.empty(),
+        try
+        {
+            loadAudioFile (wavFile, maxSongSeconds);
+        }
+        catch (const std::exception& e)
+        {
+            wavErr = e.what();
+        }
+        check (wavErr.find ("sample rate") != std::string::npos || !wavErr.empty(),
                "corrupt 4 GHz WAV header is rejected before int overflow (\"" + wavErr + "\")");
 
         // 32-bit float WAV containing NaN and +-Inf samples: scrubbed on load, valid samples preserved.
@@ -565,8 +712,8 @@ int analysisSelftest()
         bool allFinite = clean.size() == 4096;
         for (std::size_t i = 0; i < clean.size(); ++i)
             allFinite = allFinite && std::isfinite (clean.left[i]) && std::isfinite (clean.right[i]);
-        check (allFinite && clean.left[10] == 0.0f && clean.left[20] == 0.0f && clean.right[30] == 0.0f
-                   && std::fabs (clean.left[0] - 0.25f) < 1e-6f,
+        check (allFinite && clean.left[10] == 0.0f && clean.left[20] == 0.0f && clean.right[30] == 0.0f &&
+                   std::fabs (clean.left[0] - 0.25f) < 1e-6f,
                "32-bit float WAV with NaN and +-Inf samples is scrubbed to finite audio");
 
         // Chords on PeakFrames containing NaN magnitudes must not dereference past f.end().
@@ -577,7 +724,7 @@ int analysisSelftest()
         nanPeaks.bass.hop = 2048;
         nanPeaks.bass.frames.push_back ({ { 110.0f, std::numeric_limits<float>::quiet_NaN() } });
         const auto nanChords = detectChordsOnBeats (nanPeaks, 2.0, { 0.0, 0.5, 1.0, 1.5 }, sampleRate, 120.0f, {});
-        check (! nanChords.segments.empty(), "detectChordsOnBeats survives NaN peak magnitudes");
+        check (!nanChords.segments.empty(), "detectChordsOnBeats survives NaN peak magnitudes");
 
         // Mid-file cancellation in writeWav removes the partial file.
         StereoAudio longAudio;
@@ -585,12 +732,18 @@ int analysisSelftest()
         longAudio.right.assign (200000, 0.1f);
         int chunks = 0;
         const bool wrote = writeWav (wavFile, longAudio, 24, [&] { return ++chunks <= 1; });
-        check (! wrote && ! wavFile.existsAsFile(), "cancelled writeWav stops mid-file and deletes partial output");
+        check (!wrote && !wavFile.existsAsFile(), "cancelled writeWav stops mid-file and deletes partial output");
         wavFile.deleteFile();
 
         bool badRateRejected = false;
-        try { resample ({ 0.1f, 0.2f }, 0, sampleRate); }
-        catch (const std::exception&) { badRateRejected = true; }
+        try
+        {
+            resample ({ 0.1f, 0.2f }, 0, sampleRate);
+        }
+        catch (const std::exception&)
+        {
+            badRateRejected = true;
+        }
         check (badRateRejected, "resampler rejects non-positive sample rates");
     }
 
@@ -599,15 +752,16 @@ int analysisSelftest()
         const juce::String hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         check (findSha256InSums ("deadbeef  other.exe\n" + hash + "  yt-dlp_macos\n", "yt-dlp_macos") == hash,
                "multi-line SHA2-256SUMS extracts matching 64-hex digest");
-        check (findSha256InSums (hash + "  deno.zip\n", "deno.zip") == hash
-                   && findSha256InSums (hash + "\tdeno.zip\n", "deno.zip") == hash
-                   && findSha256InSums (hash + "\n", "deno.zip") == hash,
+        check (findSha256InSums (hash + "  deno.zip\n", "deno.zip") == hash &&
+                   findSha256InSums (hash + "\tdeno.zip\n", "deno.zip") == hash &&
+                   findSha256InSums (hash + "\n", "deno.zip") == hash,
                "single-line sha256sum (spaces, tab, or bare digest) extracts 64-hex digest");
         check (findSha256InSums (hash + "  wrong.zip\n", "deno.zip").isEmpty(),
                "single-line sha256sum for another filename is rejected");
-        const juce::String pwsh = "\r\nAlgorithm : SHA256\r\nHash      : " + hash.toUpperCase()
-                                  + "\r\nPath      : C:\\a\\deno\\target\\release\\deno.zip\r\n\r\n";
-        check (findSha256InSums (pwsh, "deno.zip") == hash.toUpperCase() && findSha256InSums (pwsh, "other.zip").isEmpty(),
+        const juce::String pwsh = "\r\nAlgorithm : SHA256\r\nHash      : " + hash.toUpperCase() +
+                                  "\r\nPath      : C:\\a\\deno\\target\\release\\deno.zip\r\n\r\n";
+        check (findSha256InSums (pwsh, "deno.zip") == hash.toUpperCase() &&
+                   findSha256InSums (pwsh, "other.zip").isEmpty(),
                "PowerShell Get-FileHash list (Deno on Windows) extracts the digest for its own file only");
         check (findSha256InSums ("503 Service Unavailable\n", "deno.zip").isEmpty(),
                "single-line HTTP error page is rejected");
@@ -615,43 +769,49 @@ int analysisSelftest()
 
     std::printf ("Song folder names\n");
     {
-        check (paths::folderNameFor ("Wait for me...") == "Wait for me" && paths::folderNameFor ("What? ") == "What"
-                   && paths::folderNameFor ("...") == "Song" && paths::folderNameFor ("") == "Song",
+        check (paths::folderNameFor ("Wait for me...") == "Wait for me" && paths::folderNameFor ("What? ") == "What" &&
+                   paths::folderNameFor ("...") == "Song" && paths::folderNameFor ("") == "Song",
                "trailing dots and spaces dropped (Windows drops them when it makes the folder)");
-        check (paths::folderNameFor ("CON") == "Song CON" && paths::folderNameFor ("nul.mp3") == "Song nul.mp3"
-                   && paths::folderNameFor ("Contact") == "Contact",
+        check (paths::folderNameFor ("CON") == "Song CON" && paths::folderNameFor ("nul.mp3") == "Song nul.mp3" &&
+                   paths::folderNameFor ("Contact") == "Contact",
                "Windows device names get a prefix, other names are kept");
-        check (paths::folderNameFor ("A\tB\nC: D") == "ABC D" && paths::folderNameFor (juce::String::fromUTF8 ("เพลง ไทย")) == juce::String::fromUTF8 ("เพลง ไทย"),
+        check (paths::folderNameFor ("A\tB\nC: D") == "ABC D" &&
+                   paths::folderNameFor (juce::String::fromUTF8 ("เพลง ไทย")) == juce::String::fromUTF8 ("เพลง ไทย"),
                "control and reserved characters removed, Thai kept");
     }
 
     std::printf ("Update check and YouTube URL helpers\n");
     {
-        check (UpdateCheck::isNewer ("v0.0.6", "0.0.5") && UpdateCheck::isNewer ("0.1.0", "0.0.5")
-                   && ! UpdateCheck::isNewer ("v0.0.5", "0.0.5") && ! UpdateCheck::isNewer ("0.0.4", "0.0.5")
-                   && ! UpdateCheck::isNewer ("v0.0.5-test", "0.0.5") && ! UpdateCheck::isNewer ("invalid", "0.0.5"),
+        check (UpdateCheck::isNewer ("v0.0.6", "0.0.5") && UpdateCheck::isNewer ("0.1.0", "0.0.5") &&
+                   !UpdateCheck::isNewer ("v0.0.5", "0.0.5") && !UpdateCheck::isNewer ("0.0.4", "0.0.5") &&
+                   !UpdateCheck::isNewer ("v0.0.5-test", "0.0.5") && !UpdateCheck::isNewer ("invalid", "0.0.5"),
                "UpdateCheck::isNewer compares semantic versions");
-        check (isYouTubeLink ("https://www.youtube.com/watch?v=abc") && isYouTubeLink ("youtu.be/abc")
-                   && isYouTubeLink ("music.youtube.com/watch?v=abc") && isYouTubeLink ("https://youtube.com/@artist")
-                   && ! isYouTubeLink ("https://notyoutube.com/watch?v=abc") && ! isYouTubeLink ("/tmp/song.mp3")
-                   && ! isYouTubeLink ("https://evilwww.youtu.be/abc")
-                   && ! isYouTubeLink ("https://www.youtube.com:x@evil.com/watch?v=abc")
-                   && ! isYouTubeLink ("ftp://www.youtube.com/watch?v=abc")
-                   && ! isYouTubeLink ("httpfoo://youtube.com/watch?v=abc")
-                   && ! isYouTubeLink ("https://evil.com\\.youtube.com/watch?v=abc")
-                   && ! isYouTubeLink ("https://evil.com%2f.youtube.com/watch?v=abc"),
+        check (isYouTubeLink ("https://www.youtube.com/watch?v=abc") && isYouTubeLink ("youtu.be/abc") &&
+                   isYouTubeLink ("music.youtube.com/watch?v=abc") && isYouTubeLink ("https://youtube.com/@artist") &&
+                   !isYouTubeLink ("https://notyoutube.com/watch?v=abc") && !isYouTubeLink ("/tmp/song.mp3") &&
+                   !isYouTubeLink ("https://evilwww.youtu.be/abc") &&
+                   !isYouTubeLink ("https://www.youtube.com:x@evil.com/watch?v=abc") &&
+                   !isYouTubeLink ("ftp://www.youtube.com/watch?v=abc") &&
+                   !isYouTubeLink ("httpfoo://youtube.com/watch?v=abc") &&
+                   !isYouTubeLink ("https://evil.com\\.youtube.com/watch?v=abc") &&
+                   !isYouTubeLink ("https://evil.com%2f.youtube.com/watch?v=abc"),
                "isYouTubeLink matches YouTube hosts only and rejects URL spoofing");
         // Multi-byte UTF-8 ("เพลงไทย") split at every 2-byte boundary, plus a trailing line with no newline.
-        const std::string raw = "juststem-title \xe0\xb9\x80\xe0\xb8\x9e\xe0\xb8\xa5\xe0\xb8\x87\xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2\nERROR: trailing";
+        const std::string raw =
+            "juststem-title "
+            "\xe0\xb9\x80\xe0\xb8\x9e\xe0\xb8\xa5\xe0\xb8\x87\xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2\nERROR: trailing";
         std::string pending;
         juce::StringArray lines;
         for (std::size_t i = 0; i < raw.size(); i += 2)
             readUtf8Lines (pending, raw.data() + i, (int) std::min<std::size_t> (2, raw.size() - i), false,
                            [&] (const juce::String& l) { lines.add (l); });
         readUtf8Lines (pending, nullptr, 0, true, [&] (const juce::String& l) { lines.add (l); });
-        check (lines.size() == 2
-                   && lines[0] == juce::String::fromUTF8 ("juststem-title \xe0\xb9\x80\xe0\xb8\x9e\xe0\xb8\xa5\xe0\xb8\x87\xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2")
-                   && lines[1] == "ERROR: trailing",
+        check (lines.size() == 2 &&
+                   lines[0] ==
+                       juce::String::fromUTF8 (
+                           "juststem-title "
+                           "\xe0\xb9\x80\xe0\xb8\x9e\xe0\xb8\xa5\xe0\xb8\x87\xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2") &&
+                   lines[1] == "ERROR: trailing",
                "split UTF-8 pipe chunks and trailing line without newline decode intact");
     }
 
@@ -659,20 +819,25 @@ int analysisSelftest()
     {
         // Minimal opset-17 ONNX model matching model::hq's spectrogram I/O: splits both
         // spec_real and spec_imag equally across 6 stems (sum of stems == mix).
-        auto varint = [] (std::string& out, std::uint64_t v) {
-            for (; v >= 0x80; v >>= 7) out.push_back ((char) ((v & 0x7f) | 0x80));
+        auto varint = [] (std::string& out, std::uint64_t v)
+        {
+            for (; v >= 0x80; v >>= 7)
+                out.push_back ((char) ((v & 0x7f) | 0x80));
             out.push_back ((char) v);
         };
-        auto fieldBytes = [&] (std::string& out, int id, const std::string& data) {
+        auto fieldBytes = [&] (std::string& out, int id, const std::string& data)
+        {
             varint (out, (std::uint64_t) ((id << 3) | 2));
             varint (out, data.size());
             out += data;
         };
-        auto fieldInt = [&] (std::string& out, int id, std::int64_t v) {
+        auto fieldInt = [&] (std::string& out, int id, std::int64_t v)
+        {
             varint (out, (std::uint64_t) ((id << 3) | 0));
             varint (out, (std::uint64_t) v);
         };
-        auto valueInfo = [&] (const std::string& name, std::initializer_list<std::int64_t> dims) {
+        auto valueInfo = [&] (const std::string& name, std::initializer_list<std::int64_t> dims)
+        {
             std::string shape;
             for (auto d : dims)
             {
@@ -688,19 +853,25 @@ int analysisSelftest()
             fieldBytes (vi, 2, type);
             return vi;
         };
-        auto tensorInit = [&] (const std::string& name, int dtype, std::initializer_list<std::int64_t> dims, const std::string& raw) {
+        auto tensorInit =
+            [&] (const std::string& name, int dtype, std::initializer_list<std::int64_t> dims, const std::string& raw)
+        {
             std::string t;
-            for (auto d : dims) fieldInt (t, 1, d);
+            for (auto d : dims)
+                fieldInt (t, 1, d);
             fieldInt (t, 2, dtype);
             fieldBytes (t, 8, name);
             fieldBytes (t, 9, raw);
             return t;
         };
         auto node = [&] (std::initializer_list<std::string> ins, std::initializer_list<std::string> outs,
-                         const std::string& name, const std::string& op, int axisAttr = -1) {
+                         const std::string& name, const std::string& op, int axisAttr = -1)
+        {
             std::string n;
-            for (const auto& s : ins) fieldBytes (n, 1, s);
-            for (const auto& s : outs) fieldBytes (n, 2, s);
+            for (const auto& s : ins)
+                fieldBytes (n, 1, s);
+            for (const auto& s : outs)
+                fieldBytes (n, 2, s);
             fieldBytes (n, 3, name);
             fieldBytes (n, 4, op);
             if (axisAttr >= 0)
@@ -718,15 +889,20 @@ int analysisSelftest()
         std::memcpy (scaleRaw.data(), &oneSixth, sizeof (float));
         std::string shapeRaw;
         for (std::int64_t d : { 1, 1, 2, 1025, 345 })
-            for (int b = 0; b < 8; ++b) shapeRaw.push_back ((char) ((d >> (8 * b)) & 0xff));
+            for (int b = 0; b < 8; ++b)
+                shapeRaw.push_back ((char) ((d >> (8 * b)) & 0xff));
 
         std::string graph;
         fieldBytes (graph, 1, node ({ "spec_real", "scale" }, { "r_scaled" }, "mul_r", "Mul"));
         fieldBytes (graph, 1, node ({ "r_scaled", "shape5d" }, { "r_5d" }, "res_r", "Reshape"));
-        fieldBytes (graph, 1, node ({ "r_5d", "r_5d", "r_5d", "r_5d", "r_5d", "r_5d" }, { "out_spec_real" }, "cat_r", "Concat", 1));
+        fieldBytes (
+            graph, 1,
+            node ({ "r_5d", "r_5d", "r_5d", "r_5d", "r_5d", "r_5d" }, { "out_spec_real" }, "cat_r", "Concat", 1));
         fieldBytes (graph, 1, node ({ "spec_imag", "scale" }, { "i_scaled" }, "mul_i", "Mul"));
         fieldBytes (graph, 1, node ({ "i_scaled", "shape5d" }, { "i_5d" }, "res_i", "Reshape"));
-        fieldBytes (graph, 1, node ({ "i_5d", "i_5d", "i_5d", "i_5d", "i_5d", "i_5d" }, { "out_spec_imag" }, "cat_i", "Concat", 1));
+        fieldBytes (
+            graph, 1,
+            node ({ "i_5d", "i_5d", "i_5d", "i_5d", "i_5d", "i_5d" }, { "out_spec_imag" }, "cat_i", "Concat", 1));
         fieldBytes (graph, 2, "hq_test");
         fieldBytes (graph, 5, tensorInit ("scale", 1, {}, scaleRaw));
         fieldBytes (graph, 5, tensorInit ("shape5d", 7, { 5 }, shapeRaw));
@@ -759,17 +935,21 @@ int analysisSelftest()
         }
 
         Separator sep (hqFile.getFullPathName().toStdString(), {});
-        std::atomic<bool> cancel { false };
+        std::atomic<bool> cancel{ false };
         const auto stems = sep.separate (mix, {}, cancel);
         tmpDir.deleteRecursively();
 
         std::vector<float> sumL ((size_t) n, 0.0f), sumR ((size_t) n, 0.0f);
         for (const auto& [_, s] : stems)
-            for (int i = 0; i < n; ++i) { sumL[(size_t) i] += s.left[(size_t) i]; sumR[(size_t) i] += s.right[(size_t) i]; }
+            for (int i = 0; i < n; ++i)
+            {
+                sumL[(size_t) i] += s.left[(size_t) i];
+                sumR[(size_t) i] += s.right[(size_t) i];
+            }
         const double sdrL = siSdr (sumL, mix.left), sdrR = siSdr (sumR, mix.right);
         check (stems.size() == numStems && sdrL > 50.0 && sdrR > 50.0,
-               "STFT forward/inverse roundtrip across chunks (SI-SDR L " + juce::String (sdrL, 1).toStdString()
-                   + " dB, R " + juce::String (sdrR, 1).toStdString() + " dB)");
+               "STFT forward/inverse roundtrip across chunks (SI-SDR L " + juce::String (sdrL, 1).toStdString() +
+                   " dB, R " + juce::String (sdrR, 1).toStdString() + " dB)");
     }
 
     std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (std::to_string (failures) + " FAILED").c_str());
@@ -779,9 +959,13 @@ int analysisSelftest()
 int midiSelftest (const std::string& modelsDir)
 {
     int failures = 0;
-    auto check = [&] (bool ok, const std::string& what) { std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str()); failures += ok ? 0 : 1; };
+    auto check = [&] (bool ok, const std::string& what)
+    {
+        std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
+        failures += ok ? 0 : 1;
+    };
     const juce::File models (juce::String::fromUTF8 (modelsDir.c_str()));
-    std::atomic<bool> cancel { false };
+    std::atomic<bool> cancel{ false };
 
     std::printf ("Transkun decoder (semi-CRF)\n");
     {
@@ -793,14 +977,20 @@ int midiSelftest (const std::string& modelsDir)
         at (2, 2, 1) = 1.0f;
         const auto path = transcription::semiCrfDecode (S.data(), T, K, { 0, 0, 0 });
         using Iv = std::vector<std::pair<int, int>>;
-        check (path[0] == Iv { { 1, 4 } } && path[1] == Iv { { 2, 2 } } && path[2].empty(), "the best intervals on each track");
+        check (path[0] == Iv{ { 1, 4 } } && path[1] == Iv{ { 2, 2 } } && path[2].empty(),
+               "the best intervals on each track");
         const auto forced = transcription::semiCrfDecode (S.data(), T, K, { 2, 3, 0 });
         check (forced[0].empty() && forced[1].empty(), "a forced start after a note leaves it out");
     }
 
     // Synthetic notes: harmonics, a sharp attack, decaying.
-    struct Expected { int pitch; double start, length; };
-    auto render = [] (const std::vector<Expected>& notes, double seconds) {
+    struct Expected
+    {
+        int pitch;
+        double start, length;
+    };
+    auto render = [] (const std::vector<Expected>& notes, double seconds)
+    {
         StereoAudio audio;
         audio.left.assign ((size_t) (seconds * sampleRate), 0.0f);
         for (const auto& e : notes)
@@ -810,27 +1000,33 @@ int midiSelftest (const std::string& modelsDir)
             for (int i = 0; i < len; ++i)
             {
                 const double t = (double) i / sampleRate;
-                const double env = std::min (1.0, t / 0.003) * std::exp (-t * 3.0) * std::min (1.0, (len - i) / (0.02 * sampleRate));
+                const double env =
+                    std::min (1.0, t / 0.003) * std::exp (-t * 3.0) * std::min (1.0, (len - i) / (0.02 * sampleRate));
                 double v = 0;
-                for (int h = 1; h <= 8; ++h) v += std::sin (2 * std::numbers::pi * f0 * h * t) * std::exp (-0.5 * h);
+                for (int h = 1; h <= 8; ++h)
+                    v += std::sin (2 * std::numbers::pi * f0 * h * t) * std::exp (-0.5 * h);
                 audio.left[(size_t) (from + i)] += (float) (0.12 * env * v);
             }
         }
         audio.right = audio.left;
         return audio;
     };
-    auto score = [&] (const Transcription& found, const std::vector<Expected>& expected, int minMatched, const char* name) {
+    auto score =
+        [&] (const Transcription& found, const std::vector<Expected>& expected, int minMatched, const char* name)
+    {
         int matched = 0;
         for (const auto& e : expected)
-            matched += std::any_of (found.notes.begin(), found.notes.end(), [&] (const MidiNote& n) {
-                return n.pitch == e.pitch && std::fabs (n.start - e.start) < 0.06;
-            }) ? 1 : 0;
+            matched += std::any_of (found.notes.begin(), found.notes.end(), [&] (const MidiNote& n)
+                                    { return n.pitch == e.pitch && std::fabs (n.start - e.start) < 0.06; })
+                           ? 1
+                           : 0;
         const int extra = (int) found.notes.size() - matched;
         const bool ok = matched >= minMatched && extra <= 2;
-        if (! ok)
-            for (const auto& n : found.notes) std::printf ("    found %d at %.3f-%.3f s, velocity %d\n", n.pitch, n.start, n.end, n.velocity);
-        check (ok, std::string (name) + ": " + std::to_string (matched) + "/" + std::to_string (expected.size())
-                       + " notes at the right pitch and time (within 60 ms), " + std::to_string (extra) + " extra");
+        if (!ok)
+            for (const auto& n : found.notes)
+                std::printf ("    found %d at %.3f-%.3f s, velocity %d\n", n.pitch, n.start, n.end, n.velocity);
+        check (ok, std::string (name) + ": " + std::to_string (matched) + "/" + std::to_string (expected.size()) +
+                       " notes at the right pitch and time (within 60 ms), " + std::to_string (extra) + " extra");
     };
 
     std::printf ("Transkun on synthetic notes\n");
@@ -839,31 +1035,39 @@ int midiSelftest (const std::string& modelsDir)
         // A rising run C3..A#4. Trained on real pianos, Transkun ignores a lone synthetic note in silence,
         // and synthetic notes from about C5 up, so the test stays in a run below that.
         std::vector<Expected> run;
-        for (int p = 48; p <= 70; p += 2) run.push_back ({ p, 0.5 + (p - 48) * 0.25, 0.45 });
+        for (int p = 48; p <= 70; p += 2)
+            run.push_back ({ p, 0.5 + (p - 48) * 0.25, 0.45 });
         const auto audio = render (run, 11);
         const auto cpu = transcribe (f.getFullPathName().toStdString(), audio, {}, cancel);
         score (cpu, run, (int) run.size() - 1, "Transkun");
-       #if JUCE_MAC
+#if JUCE_MAC
         // The Core ML conversion (mixed precision), when installed beside the model: the same notes.
         if (f.getSiblingFile (juce::String (std::string (model::midiCoreMLFile))).isDirectory())
         {
-            const auto cache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("juststem-coreml-selftest");
-            const auto ml = transcribe (f.getFullPathName().toStdString(), audio, {}, cancel, cache.getFullPathName().toStdString());
-            check (ml.backend == Backend::CoreML, "Transkun ran on Core ML" + (ml.fallbackReason.empty() ? std::string() : " (" + ml.fallbackReason + ")"));
+            const auto cache =
+                juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("juststem-coreml-selftest");
+            const auto ml = transcribe (f.getFullPathName().toStdString(), audio, {}, cancel,
+                                        cache.getFullPathName().toStdString());
+            check (ml.backend == Backend::CoreML,
+                   "Transkun ran on Core ML" +
+                       (ml.fallbackReason.empty() ? std::string() : " (" + ml.fallbackReason + ")"));
             score (ml, run, (int) run.size() - 1, "Transkun on Core ML");
             bool same = ml.notes.size() == cpu.notes.size();
             for (size_t i = 0; same && i < cpu.notes.size(); ++i)
-                same = ml.notes[i].pitch == cpu.notes[i].pitch && std::fabs (ml.notes[i].start - cpu.notes[i].start) < 0.03;
-            check (same, "Core ML found the CPU's notes (" + std::to_string (ml.notes.size()) + " vs " + std::to_string (cpu.notes.size()) + ")");
+                same = ml.notes[i].pitch == cpu.notes[i].pitch &&
+                       std::fabs (ml.notes[i].start - cpu.notes[i].start) < 0.03;
+            check (same, "Core ML found the CPU's notes (" + std::to_string (ml.notes.size()) + " vs " +
+                             std::to_string (cpu.notes.size()) + ")");
         }
-       #endif
+#endif
     }
     else
         check (false, "missing " + f.getFullPathName().toStdString() + " (scripts/fetch_model.sh midi)");
 
     std::printf ("MIDI files\n");
     {
-        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("juststem-midi-selftest-" + juce::Uuid().toString());
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("juststem-midi-selftest-" + juce::Uuid().toString());
         dir.createDirectory();
         Transcription t;
         t.notes = { { 60, 0.5, 1.0, 100 }, { 60, 1.0, 1.25, 80 }, { 64, 2.0, 3.0, 64 } };
@@ -871,7 +1075,8 @@ int midiSelftest (const std::string& modelsDir)
         const auto file = dir.getChildFile ("piano.mid"), shifted = dir.getChildFile ("up.mid");
         writeMidi (file, t, 97.0, "Piano", 0);
         writeTransposedMidi (file, shifted, 2);
-        auto read = [] (const juce::File& f) {
+        auto read = [] (const juce::File& f)
+        {
             juce::FileInputStream in (f);
             juce::MidiFile m;
             m.readFrom (in);
@@ -882,7 +1087,8 @@ int midiSelftest (const std::string& modelsDir)
             {
                 if (e->message.isNoteOn())
                     notes.push_back ({ e->message.getNoteNumber(), e->message.getTimeStamp(),
-                                       e->noteOffObject != nullptr ? e->noteOffObject->message.getTimeStamp() : -1.0, e->message.getVelocity() });
+                                       e->noteOffObject != nullptr ? e->noteOffObject->message.getTimeStamp() : -1.0,
+                                       e->message.getVelocity() });
                 if (e->message.isController() && e->message.getControllerNumber() == 64) ++pedals;
             }
             return std::pair (notes, pedals);
@@ -890,12 +1096,13 @@ int midiSelftest (const std::string& modelsDir)
         const auto [back, pedals] = read (file);
         bool same = back.size() == t.notes.size() && pedals == 2;
         for (std::size_t i = 0; same && i < back.size(); ++i)
-            same = back[i].pitch == t.notes[i].pitch && back[i].velocity == t.notes[i].velocity
-                && std::fabs (back[i].start - t.notes[i].start) < 0.001 && std::fabs (back[i].end - t.notes[i].end) < 0.001;
+            same = back[i].pitch == t.notes[i].pitch && back[i].velocity == t.notes[i].velocity &&
+                   std::fabs (back[i].start - t.notes[i].start) < 0.001 &&
+                   std::fabs (back[i].end - t.notes[i].end) < 0.001;
         check (same, "notes, velocities and the sustain pedal read back at the same times (97 BPM file)");
         const auto [up, upPedals] = read (shifted);
-        check (up.size() == back.size() && up[0].pitch == 62 && up[2].pitch == 66 && upPedals == 2
-                   && std::fabs (up[2].start - 2.0) < 0.001,
+        check (up.size() == back.size() && up[0].pitch == 62 && up[2].pitch == 66 && upPedals == 2 &&
+                   std::fabs (up[2].start - 2.0) < 0.001,
                "transposed +2: every note moved, times and pedal kept");
         dir.deleteRecursively();
     }

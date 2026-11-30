@@ -31,5 +31,6 @@ private:
 
 /** Offline: the whole song shifted, aligned with the original (no delay).
     `progress` gets 0..1 and returns false to cancel (the result is then empty). */
-StereoAudio pitchShift (const StereoAudio&, float semitones, int rate, const std::function<bool (double)>& progress = {});
+StereoAudio pitchShift (const StereoAudio&, float semitones, int rate,
+                        const std::function<bool (double)>& progress = {});
 } // namespace juststem

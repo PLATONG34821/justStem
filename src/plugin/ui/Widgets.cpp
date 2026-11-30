@@ -1,7 +1,7 @@
 #include "Widgets.h"
 
 #if JUCE_MAC
- #include <CoreGraphics/CoreGraphics.h>
+#include <CoreGraphics/CoreGraphics.h>
 #endif
 
 namespace juststem::ui
@@ -15,7 +15,8 @@ constexpr float gaugeStart = -0.75f * pi, gaugeEnd = 0.75f * pi;
 
 juce::ColourGradient accentGradient (juce::Rectangle<float> r)
 {
-    return juce::ColourGradient (Palette::accentFrom, r.getX(), r.getBottom(), Palette::accentTo, r.getRight(), r.getY(), false);
+    return juce::ColourGradient (Palette::accentFrom, r.getX(), r.getBottom(), Palette::accentTo, r.getRight(),
+                                 r.getY(), false);
 }
 } // namespace
 
@@ -64,9 +65,8 @@ void Gauge::paint (juce::Graphics& g)
     track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, gaugeStart, gaugeEnd, true);
     g.setColour (juce::Colours::white.withAlpha (0.06f));
     g.strokePath (track, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    const auto pointAt = [&] (float angle, float radius) {
-        return juce::Point<float> (c.x + radius * std::sin (angle), c.y - radius * std::cos (angle));
-    };
+    const auto pointAt = [&] (float angle, float radius)
+    { return juce::Point<float> (c.x + radius * std::sin (angle), c.y - radius * std::cos (angle)); };
     if (state.slots > 0)
     {
         // A faint dot per position, and the active position as a lit segment.
@@ -83,9 +83,11 @@ void Gauge::paint (juce::Graphics& g)
             juce::Path seg;
             seg.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, a1, true);
             g.setColour (Palette::accentTo.withAlpha (0.18f)); // soft glow
-            g.strokePath (seg, juce::PathStrokeType (thickness * 2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (seg, juce::PathStrokeType (thickness * 2.2f, juce::PathStrokeType::curved,
+                                                     juce::PathStrokeType::rounded));
             g.setGradientFill (accentGradient (outer));
-            g.strokePath (seg, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (
+                seg, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
     else if (state.fraction >= 0)
@@ -142,7 +144,7 @@ void TabButton::paintButton (juce::Graphics& g, bool over, bool)
 void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
     const auto r = getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (juce::Colours::white.withAlpha (! isEnabled() ? 0.04f : down ? 0.20f : over ? 0.14f : 0.09f));
+    g.setColour (juce::Colours::white.withAlpha (!isEnabled() ? 0.04f : down ? 0.20f : over ? 0.14f : 0.09f));
     g.fillEllipse (r);
     g.setColour (Palette::panelBorder);
     g.drawEllipse (r, 1.0f);
@@ -176,10 +178,14 @@ bool SegmentBar::keyPressed (const juce::KeyPress& key)
 {
     constexpr float step = maxValue / segments;
     const int code = key.getKeyCode();
-    if (code == juce::KeyPress::rightKey || code == juce::KeyPress::upKey) change (value + step);
-    else if (code == juce::KeyPress::leftKey || code == juce::KeyPress::downKey) change (value - step);
-    else if (code == juce::KeyPress::homeKey) change (1.0f);
-    else return false;
+    if (code == juce::KeyPress::rightKey || code == juce::KeyPress::upKey)
+        change (value + step);
+    else if (code == juce::KeyPress::leftKey || code == juce::KeyPress::downKey)
+        change (value - step);
+    else if (code == juce::KeyPress::homeKey)
+        change (1.0f);
+    else
+        return false;
     return true;
 }
 
@@ -192,13 +198,23 @@ std::unique_ptr<juce::AccessibilityHandler> SegmentBar::createAccessibilityHandl
         bool isReadOnly() const override { return false; }
         double getCurrentValue() const override { return bar.getValue(); }
         void setValue (double v) override { bar.change ((float) v); }
-        juce::String getCurrentValueAsString() const override { return juce::String (juce::roundToInt (bar.getValue() * 100.0f)) + "%"; }
-        void setValueAsString (const juce::String& s) override { bar.change (s.retainCharacters ("0123456789.").getFloatValue() / 100.0f); }
-        AccessibleValueRange getRange() const override { return { { 0.0, (double) maxValue }, (double) (maxValue / segments) }; }
+        juce::String getCurrentValueAsString() const override
+        {
+            return juce::String (juce::roundToInt (bar.getValue() * 100.0f)) + "%";
+        }
+        void setValueAsString (const juce::String& s) override
+        {
+            bar.change (s.retainCharacters ("0123456789.").getFloatValue() / 100.0f);
+        }
+        AccessibleValueRange getRange() const override
+        {
+            return { { 0.0, (double) maxValue }, (double) (maxValue / segments) };
+        }
         SegmentBar& bar;
     };
-    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::slider, juce::AccessibilityActions {},
-                                                         juce::AccessibilityHandler::Interfaces { std::make_unique<Value> (*this) });
+    return std::make_unique<juce::AccessibilityHandler> (
+        *this, juce::AccessibilityRole::slider, juce::AccessibilityActions{},
+        juce::AccessibilityHandler::Interfaces{ std::make_unique<Value> (*this) });
 }
 
 void SegmentBar::paint (juce::Graphics& g)
@@ -210,7 +226,8 @@ void SegmentBar::paint (juce::Graphics& g)
     for (int i = 0; i < segments; ++i)
     {
         const auto seg = juce::Rectangle<float> (r.getX() + (float) i * (w + gap), r.getY(), w, r.getHeight());
-        g.setColour (i < lit ? Palette::text.withAlpha (i < unity ? 0.85f : 0.55f) : juce::Colours::white.withAlpha (0.10f));
+        g.setColour (i < lit ? Palette::text.withAlpha (i < unity ? 0.85f : 0.55f)
+                             : juce::Colours::white.withAlpha (0.10f));
         g.fillRoundedRectangle (seg, 1.5f);
     }
     // Unity (0 dB) marker.
@@ -229,12 +246,12 @@ namespace
 {
 bool mouseButtonReallyDown()
 {
-   #if JUCE_MAC
+#if JUCE_MAC
     // JUCE's "realtime" modifiers refresh only the keys on macOS, not the mouse buttons.
     return CGEventSourceButtonState (kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
-   #else
+#else
     return juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown();
-   #endif
+#endif
 }
 } // namespace
 
@@ -249,20 +266,21 @@ void DragHandle::paint (juce::Graphics& g)
     const bool grip = icon == &icons::grip();
     const auto area = r.withSizeKeepingCentre (grip ? 12.0f : 14.0f, 14.0f);
     drawIcon (g, *icon, area, enabled ? Palette::text : Palette::faint);
-    if (! enabled && ! grip) // nothing to drag: crossed out
+    if (!enabled && !grip) // nothing to drag: crossed out
     {
         g.setColour (Palette::faint);
-        g.drawLine ({ area.getBottomLeft().translated (-1.5f, 1.5f), area.getTopRight().translated (1.5f, -1.5f) }, 1.2f);
+        g.drawLine ({ area.getBottomLeft().translated (-1.5f, 1.5f), area.getTopRight().translated (1.5f, -1.5f) },
+                    1.2f);
     }
 }
 
 void DragHandle::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragging || ! file.existsAsFile() || e.getDistanceFromDragStart() < 4) return;
+    if (dragging || !file.existsAsFile() || e.getDistanceFromDragStart() < 4) return;
     // One drag per press, and only while the button is really down: in a plug-in, JUCE gets mouse
     // ups late (macOS), so a stray drag event after the drop would start a second drag, which
     // drops straight away and gives the DAW the file twice (seen in Waveform).
-    if (! mouseButtonReallyDown()) return;
+    if (!mouseButtonReallyDown()) return;
     dragging = true;
     juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
 }
@@ -284,7 +302,11 @@ StemRow::StemRow (StemPlayer& p, int i, juce::String n) : player (&p), index (i)
     soloButton.setTitle ("Solo " + name);
     volume.setTitle (name + " volume");
     drag.setTitle ("Drag " + name + " onto a track");
-    muteButton.onClick = [this] { player->setMute (index, muteButton.getToggleState()); repaint(); };
+    muteButton.onClick = [this]
+    {
+        player->setMute (index, muteButton.getToggleState());
+        repaint();
+    };
     soloButton.onClick = [this] { player->setSolo (index, soloButton.getToggleState()); };
     volume.onChange = [this] (float v) { player->setVolume (index, v); };
     addAndMakeVisible (volume);
@@ -308,7 +330,7 @@ void StemRow::setMidiFile (const juce::File& f, bool canHaveMidi)
 
 void StemRow::updateMidiText()
 {
-    if (! midi.getFile().existsAsFile())
+    if (!midi.getFile().existsAsFile())
     {
         midi.setTooltip ("No MIDI for this stem (it's almost silent, or MIDI was off when the song was split)");
         midi.setTitle ("No MIDI for " + name);
@@ -324,8 +346,8 @@ void StemRow::setTransposed (bool isTransposed)
     transposed = isTransposed;
     drag.setTooltip (transposed ? "Drag onto a track in your DAW (original key; use Save all for transposed stems)"
                                 : "Drag onto a track in your DAW");
-    drag.setTitle ("Drag " + name + " onto a track"
-                   + (transposed ? " (original key; use Save all for transposed stems)" : ""));
+    drag.setTitle ("Drag " + name + " onto a track" +
+                   (transposed ? " (original key; use Save all for transposed stems)" : ""));
     updateMidiText();
 }
 
@@ -363,7 +385,7 @@ void StemRow::resized()
     if (player == nullptr) return;
     r.removeFromRight (8);
     midi.setBounds (r.removeFromRight (40)); // room kept on every stem row, so the volume bars line up
-    r.removeFromLeft (150); // name
+    r.removeFromLeft (150);                  // name
     r.removeFromRight (24);
     volume.setBounds (r.removeFromRight (std::max (160, r.getWidth() - 110)));
     r.removeFromRight (20);

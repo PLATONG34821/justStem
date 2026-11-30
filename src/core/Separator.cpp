@@ -1,19 +1,19 @@
 #include "Separator.h"
 
 #include <onnxruntime_cxx_api.h>
-#if defined (_WIN32)
- #ifndef NOMINMAX
-  #define NOMINMAX
- #endif
- #define WIN32_LEAN_AND_MEAN
- #include <windows.h>
- #include <winver.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winver.h>
 #else
- #include <dlfcn.h>
- #include <unistd.h>
- #if defined (__APPLE__)
-  #include <sys/sysctl.h>
- #endif
+#include <dlfcn.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 #endif
 
 #include <signalsmith-linear/fft.h>
@@ -21,17 +21,17 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
-#include <fstream>
-#include <cstdio>
-#include <cstdint>
-#include <new>
-#include <vector>
-#include <complex>
-#include <numbers>
-#include <filesystem>
 #include <cmath>
+#include <complex>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <new>
+#include <numbers>
 #include <stdexcept>
 #include <unordered_map>
+#include <vector>
 
 namespace juststem
 {
@@ -39,23 +39,29 @@ const char* backendName (Backend b)
 {
     switch (b)
     {
-        case Backend::CoreML: return "CoreML";
-        case Backend::DirectML: return "DirectML";
-        case Backend::CPU: return "CPU";
+    case Backend::CoreML:
+        return "CoreML";
+    case Backend::DirectML:
+        return "DirectML";
+    case Backend::CPU:
+        return "CPU";
     }
     return "?";
 }
 
 namespace
 {
-#if defined (_WIN32)
+#if defined(_WIN32)
 std::string pathToUtf8 (const std::filesystem::path& p)
 {
     const auto u8 = p.u8string();
     return { u8.begin(), u8.end() };
 }
 
-struct FileVersion { unsigned major = 0, minor = 0; };
+struct FileVersion
+{
+    unsigned major = 0, minor = 0;
+};
 
 /** The file version of a loaded DLL, or 0.0 when it can't be read. */
 FileVersion fileVersion (HMODULE module)
@@ -70,8 +76,8 @@ FileVersion fileVersion (HMODULE module)
     std::vector<char> data (size);
     VS_FIXEDFILEINFO* info = nullptr;
     UINT len = 0;
-    if (! GetFileVersionInfoW (path.c_str(), 0, size, data.data())
-        || ! VerQueryValueW (data.data(), L"\\", reinterpret_cast<void**> (&info), &len) || info == nullptr)
+    if (!GetFileVersionInfoW (path.c_str(), 0, size, data.data()) ||
+        !VerQueryValueW (data.data(), L"\\", reinterpret_cast<void**> (&info), &len) || info == nullptr)
         return {};
     return { HIWORD (info->dwFileVersionMS), LOWORD (info->dwFileVersionMS) };
 }
@@ -79,11 +85,11 @@ FileVersion fileVersion (HMODULE module)
 
 std::uint64_t totalSystemRamBytes() noexcept
 {
-#if defined (_WIN32)
-    MEMORYSTATUSEX ms {};
+#if defined(_WIN32)
+    MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof (ms);
     return GlobalMemoryStatusEx (&ms) ? (std::uint64_t) ms.ullTotalPhys : 0;
-#elif defined (__APPLE__)
+#elif defined(__APPLE__)
     std::uint64_t mem = 0;
     std::size_t len = sizeof (mem);
     return sysctlbyname ("hw.memsize", &mem, &len, nullptr, 0) == 0 ? mem : 0;
@@ -95,7 +101,8 @@ std::uint64_t totalSystemRamBytes() noexcept
 
 bool isLowMemorySystem() noexcept
 {
-    static const bool low = [] {
+    static const bool low = []
+    {
         const auto ram = totalSystemRamBytes();
         return ram > 0 && ram <= (9ull << 30); // 8 GB class machines and below
     }();
@@ -104,12 +111,11 @@ bool isLowMemorySystem() noexcept
 
 bool isSystemMemoryCritical() noexcept
 {
-#if defined (_WIN32)
-    MEMORYSTATUSEX ms {};
+#if defined(_WIN32)
+    MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof (ms);
     // Under 1 GB of commit charge (RAM + pagefile) left: a multi-GB CPU fallback would starve the DAW.
-    if (GlobalMemoryStatusEx (&ms))
-        return ms.ullAvailPageFile < (1024ull << 20);
+    if (GlobalMemoryStatusEx (&ms)) return ms.ullAvailPageFile < (1024ull << 20);
 #endif
     return false;
 }
@@ -117,20 +123,19 @@ bool isSystemMemoryCritical() noexcept
 bool isOutOfMemoryError (const std::string& msg)
 {
     std::string lower = msg;
-    for (char& c : lower) c = (char) std::tolower ((unsigned char) c);
-    return lower.find ("allocate memory") != std::string::npos
-        || lower.find ("out of memory") != std::string::npos
-        || lower.find ("not enough memory") != std::string::npos
-        || lower.find ("bad allocation") != std::string::npos
-        || lower.find ("bad_alloc") != std::string::npos
-        || lower.find ("e_outofmemory") != std::string::npos;
+    for (char& c : lower)
+        c = (char) std::tolower ((unsigned char) c);
+    return lower.find ("allocate memory") != std::string::npos || lower.find ("out of memory") != std::string::npos ||
+           lower.find ("not enough memory") != std::string::npos ||
+           lower.find ("bad allocation") != std::string::npos || lower.find ("bad_alloc") != std::string::npos ||
+           lower.find ("e_outofmemory") != std::string::npos;
 }
 
 struct OrtRuntime
 {
     std::unique_ptr<Ort::Env> env;
-#if defined (_WIN32)
-    using AppendDmlFn = OrtStatus* (ORT_API_CALL*) (OrtSessionOptions*, int);
+#if defined(_WIN32)
+    using AppendDmlFn = OrtStatus*(ORT_API_CALL*) (OrtSessionOptions*, int);
     AppendDmlFn appendDml = nullptr;
 #endif
 };
@@ -140,23 +145,30 @@ struct OrtRuntime
     Heap-allocated so process exit never tears down Ort::Env under a still-finishing abandoned job. */
 const OrtRuntime& ortRuntime()
 {
-    static const OrtRuntime* rt = [] {
-#if defined (_WIN32)
+    static const OrtRuntime* rt = []
+    {
+#if defined(_WIN32)
         HMODULE self = nullptr;
-        if (! GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                  reinterpret_cast<LPCWSTR> (&totalSystemRamBytes), &self))
+        if (!GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 reinterpret_cast<LPCWSTR> (&totalSystemRamBytes), &self))
             throw std::runtime_error ("Couldn't locate the justStem binary");
         std::wstring buf (MAX_PATH, L'\0');
         for (;;)
         {
             const DWORD n = GetModuleFileNameW (self, buf.data(), (DWORD) buf.size());
             if (n == 0) throw std::runtime_error ("Couldn't read the justStem binary path");
-            if (n < buf.size() - 1) { buf.resize (n); break; }
+            if (n < buf.size() - 1)
+            {
+                buf.resize (n);
+                break;
+            }
             buf.resize (buf.size() * 2);
         }
         const auto selfDir = std::filesystem::path (buf).parent_path();
-        auto loadDll = [] (const std::filesystem::path& p) -> HMODULE {
-            if (HMODULE h = LoadLibraryExW (p.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS))
+        auto loadDll = [] (const std::filesystem::path& p) -> HMODULE
+        {
+            if (HMODULE h = LoadLibraryExW (p.c_str(), nullptr,
+                                            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS))
                 return h;
             return LoadLibraryExW (p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         };
@@ -172,60 +184,63 @@ const OrtRuntime& ortRuntime()
         // DAW or another plug-in may have loaded an older one, which it would use instead.
         if (HMODULE crt = GetModuleHandleW (L"msvcp140.dll"))
             if (const auto v = fileVersion (crt); v.major != 0 && (v.major < 14 || (v.major == 14 && v.minor < 40)))
-                throw std::runtime_error ("Your DAW has loaded an old Microsoft Visual C++ runtime (" + std::to_string (v.major) + "."
-                                          + std::to_string (v.minor) + "), which justStem's AI can't run with. Install the latest "
-                                          "Visual C++ Redistributable (https://aka.ms/vs/17/release/vc_redist.x64.exe) and restart the DAW.");
+                throw std::runtime_error (
+                    "Your DAW has loaded an old Microsoft Visual C++ runtime (" + std::to_string (v.major) + "." +
+                    std::to_string (v.minor) +
+                    "), which justStem's AI can't run with. Install the latest "
+                    "Visual C++ Redistributable (https://aka.ms/vs/17/release/vc_redist.x64.exe) and restart the DAW.");
         const auto ortPath = selfDir / L"onnxruntime.dll";
         HMODULE mod = loadDll (ortPath);
-        if (mod == nullptr)
-            throw std::runtime_error ("Couldn't load ONNX Runtime (" + pathToUtf8 (ortPath) + ")");
+        if (mod == nullptr) throw std::runtime_error ("Couldn't load ONNX Runtime (" + pathToUtf8 (ortPath) + ")");
         HMODULE pinned = nullptr;
         GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_PIN, ortPath.c_str(), &pinned);
-        auto getBase = reinterpret_cast<const OrtApiBase* (ORT_API_CALL*) ()> (GetProcAddress (mod, "OrtGetApiBase"));
-        auto appendDml = reinterpret_cast<OrtRuntime::AppendDmlFn> (GetProcAddress (mod, "OrtSessionOptionsAppendExecutionProvider_DML"));
+        auto getBase = reinterpret_cast<const OrtApiBase*(ORT_API_CALL*) ()> (GetProcAddress (mod, "OrtGetApiBase"));
+        auto appendDml = reinterpret_cast<OrtRuntime::AppendDmlFn> (
+            GetProcAddress (mod, "OrtSessionOptionsAppendExecutionProvider_DML"));
 #else
-        Dl_info info {};
-        if (! dladdr (reinterpret_cast<const void*> (&totalSystemRamBytes), &info) || info.dli_fname == nullptr)
+        Dl_info info{};
+        if (!dladdr (reinterpret_cast<const void*> (&totalSystemRamBytes), &info) || info.dli_fname == nullptr)
             throw std::runtime_error ("Couldn't locate the justStem binary");
         const auto selfDir = std::filesystem::path (info.dli_fname).parent_path();
-       #if defined (__APPLE__)
-        const std::filesystem::path candidates[] {
+#if defined(__APPLE__)
+        const std::filesystem::path candidates[]{
             selfDir / "../Frameworks/libonnxruntime.1.dylib",
             selfDir / "libonnxruntime.1.dylib",
             selfDir / "../../../onnxruntime/libonnxruntime.1.dylib",
             selfDir / "../../onnxruntime/libonnxruntime.1.dylib",
         };
-       #else
-        const std::filesystem::path candidates[] {
+#else
+        const std::filesystem::path candidates[]{
             selfDir / "libonnxruntime.so.1",
             selfDir / "../../../onnxruntime/libonnxruntime.so.1",
             selfDir / "../../onnxruntime/libonnxruntime.so.1",
         };
-       #endif
+#endif
         void* mod = nullptr;
         std::string lastErr;
         for (const auto& c : candidates)
         {
             std::error_code ec;
-            if (! std::filesystem::exists (c, ec)) continue;
+            if (!std::filesystem::exists (c, ec)) continue;
             if ((mod = dlopen (c.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE)) != nullptr) break;
             if (const char* err = dlerror()) lastErr = err;
         }
         if (mod == nullptr)
-            throw std::runtime_error ("Couldn't load ONNX Runtime" + (lastErr.empty() ? std::string() : ": " + lastErr));
-        auto getBase = reinterpret_cast<const OrtApiBase* (*) ()> (dlsym (mod, "OrtGetApiBase"));
+            throw std::runtime_error ("Couldn't load ONNX Runtime" +
+                                      (lastErr.empty() ? std::string() : ": " + lastErr));
+        auto getBase = reinterpret_cast<const OrtApiBase* (*)()> (dlsym (mod, "OrtGetApiBase"));
 #endif
-        if (getBase == nullptr)
-            throw std::runtime_error ("ONNX Runtime is damaged (missing OrtGetApiBase)");
+        if (getBase == nullptr) throw std::runtime_error ("ONNX Runtime is damaged (missing OrtGetApiBase)");
         const OrtApiBase* base = getBase();
         const OrtApi* api = base != nullptr ? base->GetApi (ORT_API_VERSION) : nullptr;
         if (api == nullptr)
-            throw std::runtime_error (std::string ("Incompatible ONNX Runtime version")
-                                      + (base != nullptr ? std::string (": ") + base->GetVersionString() : std::string()));
+            throw std::runtime_error (
+                std::string ("Incompatible ONNX Runtime version") +
+                (base != nullptr ? std::string (": ") + base->GetVersionString() : std::string()));
         Ort::InitApi (api);
         auto loaded = std::make_unique<OrtRuntime>();
         loaded->env = std::make_unique<Ort::Env> (ORT_LOGGING_LEVEL_ERROR, "justStem");
-#if defined (_WIN32)
+#if defined(_WIN32)
         loaded->appendDml = appendDml;
 #endif
         return loaded.release();
@@ -235,24 +250,21 @@ const OrtRuntime& ortRuntime()
 } // namespace
 
 /** The one ONNX Runtime environment, shared with Transcriber.cpp. */
-Ort::Env& ortEnv()
-{
-    return *ortRuntime().env;
-}
+Ort::Env& ortEnv() { return *ortRuntime().env; }
 
 void appendDirectML (Ort::SessionOptions& so)
 {
-   #if defined (_WIN32)
+#if defined(_WIN32)
     if (ortRuntime().appendDml == nullptr)
         throw std::runtime_error ("DirectML is not available in this ONNX Runtime build");
     // Required by the DirectML execution provider.
     so.DisableMemPattern();
     so.SetExecutionMode (ExecutionMode::ORT_SEQUENTIAL);
     Ort::ThrowOnError (ortRuntime().appendDml (so, 0)); // default GPU
-   #else
+#else
     (void) so;
     throw std::runtime_error ("DirectML is Windows only");
-   #endif
+#endif
 }
 
 void configureOrtSession (Ort::SessionOptions& so, bool cpuSession)
@@ -286,7 +298,7 @@ bool looksValid (const float* data, std::size_t n)
     double energy = 0.0;
     for (std::size_t i = 0; i < n; i += 7)
     {
-        if (! std::isfinite (data[i])) return false;
+        if (!std::isfinite (data[i])) return false;
         energy += (double) data[i] * data[i];
     }
     return energy > 1e-12;
@@ -300,12 +312,12 @@ bool hasSignal (const std::vector<float>& planar)
 }
 
 // GPU first, CPU as the fallback. Measured on an M4 (per 7.8 s chunk): CoreML 459 ms, CPU 925 ms.
-#if defined (__APPLE__)
-constexpr Backend backendOrder[] { Backend::CoreML, Backend::CPU };
-#elif defined (_WIN32)
-constexpr Backend backendOrder[] { Backend::DirectML, Backend::CPU };
+#if defined(__APPLE__)
+constexpr Backend backendOrder[]{ Backend::CoreML, Backend::CPU };
+#elif defined(_WIN32)
+constexpr Backend backendOrder[]{ Backend::DirectML, Backend::CPU };
 #else
-constexpr Backend backendOrder[] { Backend::CPU };
+constexpr Backend backendOrder[]{ Backend::CPU };
 #endif
 } // namespace
 
@@ -316,8 +328,9 @@ class Stft
 public:
     static constexpr int nfft = 2048, hop = 512, bins = nfft / 2 + 1, pad = nfft / 2;
 
-    explicit Stft (int chunk) : chunk (chunk), frames (1 + chunk / hop), fft (nfft), window ((size_t) nfft),
-                                frame ((size_t) nfft), spectrum ((size_t) nfft / 2), windowSum ((size_t) (chunk + nfft), 0.0f)
+    explicit Stft (int chunk)
+        : chunk (chunk), frames (1 + chunk / hop), fft (nfft), window ((size_t) nfft), frame ((size_t) nfft),
+          spectrum ((size_t) nfft / 2), windowSum ((size_t) (chunk + nfft), 0.0f)
     {
         // Not dsp::hann: that rounds once in double, and its window (at most 1 float ulp away from this
         // one) moved the HQ selftest's SI-SDR by up to 0.8 dB. The fp16 model is that sensitive.
@@ -359,7 +372,8 @@ public:
         {
             spectrum[0] = { re[f], re[(size_t) (bins - 1) * (size_t) frames + (size_t) f] };
             for (int k = 1; k < bins - 1; ++k)
-                spectrum[(size_t) k] = { re[(size_t) k * (size_t) frames + (size_t) f], im[(size_t) k * (size_t) frames + (size_t) f] };
+                spectrum[(size_t) k] = { re[(size_t) k * (size_t) frames + (size_t) f],
+                                         im[(size_t) k * (size_t) frames + (size_t) f] };
             fft.ifft (spectrum.data(), frame.data());
             for (int i = 0; i < nfft; ++i)
                 acc[(size_t) (f * hop + i)] += frame[(size_t) i] * window[(size_t) i];
@@ -396,11 +410,11 @@ struct Separator::Impl
     std::unique_ptr<Ort::Session> session;
     std::unique_ptr<Stft> stft;
     std::vector<float> re, im, specAudio;
-    Ort::Value waveOut { nullptr };
+    Ort::Value waveOut{ nullptr };
 
     void clearScratch()
     {
-        waveOut = Ort::Value { nullptr };
+        waveOut = Ort::Value{ nullptr };
         re = {};
         im = {};
         specAudio = {};
@@ -415,9 +429,9 @@ struct Separator::Impl
         {
             // CPUAndGPU, not ALL: leaving out the Neural Engine loads a cached model in ~1 s instead
             // of ~50 s and runs ~3x faster (M4, HT-Demucs 2.0 s vs 5.7 s for 12 s of audio).
-            std::unordered_map<std::string, std::string> opts { { "ModelFormat", "MLProgram" },
-                                                                { "MLComputeUnits", "CPUAndGPU" } };
-            if (! cacheDir.empty()) opts["ModelCacheDirectory"] = cacheDir;
+            std::unordered_map<std::string, std::string> opts{ { "ModelFormat", "MLProgram" },
+                                                               { "MLComputeUnits", "CPUAndGPU" } };
+            if (!cacheDir.empty()) opts["ModelCacheDirectory"] = cacheDir;
             so.AppendExecutionProvider ("CoreML", opts);
         }
         if (b == Backend::DirectML) appendDirectML (so);
@@ -436,11 +450,11 @@ struct Separator::Impl
     {
         const int chunk = spec.chunkSamples;
         auto mem = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
-        const std::array<std::int64_t, 3> shape { 1, 2, chunk };
+        const std::array<std::int64_t, 3> shape{ 1, 2, chunk };
         auto input = Ort::Value::CreateTensor<float> (mem, planar.data(), planar.size(), shape.data(), shape.size());
-        const char* in[] { "mix" };
-        const char* out[] { "stems" };
-        auto res = session->Run (Ort::RunOptions { nullptr }, in, &input, 1, out, 1);
+        const char* in[]{ "mix" };
+        const char* out[]{ "stems" };
+        auto res = session->Run (Ort::RunOptions{ nullptr }, in, &input, 1, out, 1);
         waveOut = std::move (res[0]);
         return waveOut.GetTensorData<float>();
     }
@@ -453,15 +467,18 @@ struct Separator::Impl
         re.resize (2 * per);
         im.resize (2 * per);
         for (int c = 0; c < 2; ++c)
-            stft->forward (planar.data() + (size_t) c * (size_t) chunk, re.data() + (size_t) c * per, im.data() + (size_t) c * per);
+            stft->forward (planar.data() + (size_t) c * (size_t) chunk, re.data() + (size_t) c * per,
+                           im.data() + (size_t) c * per);
 
         auto mem = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
-        const std::array<std::int64_t, 4> shape { 1, 2, Stft::bins, stft->numFrames() };
-        std::array<Ort::Value, 2> inputs { Ort::Value::CreateTensor<float> (mem, re.data(), re.size(), shape.data(), shape.size()),
-                                           Ort::Value::CreateTensor<float> (mem, im.data(), im.size(), shape.data(), shape.size()) };
-        const char* in[] { "spec_real", "spec_imag" };
-        const char* out[] { "out_spec_real", "out_spec_imag" };
-        auto res = session->Run (Ort::RunOptions { nullptr }, in, inputs.data(), 2, out, 2);
+        const std::array<std::int64_t, 4> shape{ 1, 2, Stft::bins, stft->numFrames() };
+        std::array<Ort::Value, 2> inputs{
+            Ort::Value::CreateTensor<float> (mem, re.data(), re.size(), shape.data(), shape.size()),
+            Ort::Value::CreateTensor<float> (mem, im.data(), im.size(), shape.data(), shape.size())
+        };
+        const char* in[]{ "spec_real", "spec_imag" };
+        const char* out[]{ "out_spec_real", "out_spec_imag" };
+        auto res = session->Run (Ort::RunOptions{ nullptr }, in, inputs.data(), 2, out, 2);
         const float* outRe = res[0].GetTensorData<float>();
         const float* outIm = res[1].GetTensorData<float>();
 
@@ -494,13 +511,14 @@ std::string Separator::coremlCacheFolder (const std::string& modelPath, const st
     // their own copy of the model, and those copies must share one compiled model. Hashing 32 spread-out
     // 64 KB blocks reads 2 MB, which takes milliseconds.
     std::uint64_t hash = 1469598103934665603ull; // FNV-1a
-    if (std::ifstream in { model, std::ios::binary }; in && size > 0)
+    if (std::ifstream in{ model, std::ios::binary }; in && size > 0)
     {
         std::vector<char> block (1 << 16);
         constexpr int blocks = 32;
         for (int i = 0; i < blocks; ++i)
         {
-            const auto at = (std::uintmax_t) ((double) (size > block.size() ? size - block.size() : 0) * i / (blocks - 1));
+            const auto at =
+                (std::uintmax_t) ((double) (size > block.size() ? size - block.size() : 0) * i / (blocks - 1));
             in.clear();
             in.seekg ((std::streamoff) at);
             in.read (block.data(), (std::streamsize) block.size());
@@ -518,8 +536,7 @@ std::string Separator::coremlCacheFolder (const std::string& modelPath, const st
     for (const auto& entry : fs::directory_iterator (base, ec))
     {
         const auto other = entry.path().filename().u8string();
-        if (other != name && (other == stem || other.starts_with (stem + u8"-")))
-            fs::remove_all (entry.path(), ec);
+        if (other != name && (other == stem || other.starts_with (stem + u8"-"))) fs::remove_all (entry.path(), ec);
     }
     const auto folder = base / name;
     fs::create_directories (folder, ec);
@@ -531,7 +548,7 @@ Separator::Separator (std::string modelPath, std::string cacheDir)
     : impl (std::make_unique<Impl> (model::forFile (modelPath)))
 {
     impl->path = std::move (modelPath);
-#if defined (__APPLE__)
+#if defined(__APPLE__)
     impl->cacheDir = cacheDir.empty() ? std::string() : coremlCacheFolder (impl->path, cacheDir);
 #else
     (void) cacheDir; // only CoreML compiles and caches models
@@ -542,8 +559,7 @@ Separator::~Separator() = default;
 
 const std::string& Separator::cacheFolder() const { return impl->cacheDir; }
 
-StemMap Separator::separate (const StereoAudio& mix,
-                             const std::function<void (const SeparationProgress&)>& onProgress,
+StemMap Separator::separate (const StereoAudio& mix, const std::function<void (const SeparationProgress&)>& onProgress,
                              const std::atomic<bool>& cancel)
 {
     const auto& spec = impl->spec;
@@ -563,13 +579,13 @@ StemMap Separator::separate (const StereoAudio& mix,
     }
     const double mean = sum / std::max (1, N);
     const double var = sumSq / std::max (1, N) - mean * mean;
-    const float inputScale = spec.normaliseInput && std::isfinite (var)
-                                 ? (float) (1.0 / std::sqrt (var > 1e-12 ? var : 1e-12))
-                                 : 1.0f;
+    const float inputScale =
+        spec.normaliseInput && std::isfinite (var) ? (float) (1.0 / std::sqrt (var > 1e-12 ? var : 1e-12)) : 1.0f;
     const float outScale = 1.0f / inputScale;
 
     std::vector<float> fadeIn ((size_t) ov);
-    for (int i = 0; i < ov; ++i) fadeIn[(size_t) i] = (float) i / (float) ov;
+    for (int i = 0; i < ov; ++i)
+        fadeIn[(size_t) i] = (float) i / (float) ov;
 
     for (auto backend : backendOrder)
     {
@@ -580,7 +596,11 @@ StemMap Separator::separate (const StereoAudio& mix,
             impl->createSession (backend);
 
             std::vector<StereoAudio> out ((size_t) numStems);
-            for (auto& s : out) { s.left.assign ((size_t) N, 0.0f); s.right.assign ((size_t) N, 0.0f); }
+            for (auto& s : out)
+            {
+                s.left.assign ((size_t) N, 0.0f);
+                s.right.assign ((size_t) N, 0.0f);
+            }
 
             bool checked = false;
             std::vector<float> planar ((size_t) chunk * 2, 0.0f);
@@ -601,11 +621,11 @@ StemMap Separator::separate (const StereoAudio& mix,
                     std::fill (planar.begin() + len, planar.begin() + chunk, 0.0f);
                     std::fill (planar.begin() + chunk + len, planar.end(), 0.0f);
                 }
-                const bool validate = ! checked && hasSignal (planar);
+                const bool validate = !checked && hasSignal (planar);
                 const float* audio = impl->run (planar);
                 if (validate)
                 {
-                    if (! looksValid (audio, outCount)) throw BadOutput();
+                    if (!looksValid (audio, outCount)) throw BadOutput();
                     checked = true;
                 }
 
@@ -617,16 +637,17 @@ StemMap Separator::separate (const StereoAudio& mix,
                     for (int i = 0; i < len; ++i)
                     {
                         float w = outScale;
-                        if (seg > 0 && i < ov) w *= fadeIn[(size_t) i];
-                        else if (seg < total - 1 && i >= step) w *= 1.0f - fadeIn[(size_t) (i - step)];
+                        if (seg > 0 && i < ov)
+                            w *= fadeIn[(size_t) i];
+                        else if (seg < total - 1 && i >= step)
+                            w *= 1.0f - fadeIn[(size_t) (i - step)];
                         dst.left[(size_t) (start + i)] += l[i] * w;
                         dst.right[(size_t) (start + i)] += r[i] * w;
                     }
                 }
 
                 const double elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
-                if (onProgress)
-                    onProgress ({ seg + 1, total, elapsed / (seg + 1) * (total - seg - 1), backend });
+                if (onProgress) onProgress ({ seg + 1, total, elapsed / (seg + 1) * (total - seg - 1), backend });
             }
 
             StemMap result;
@@ -693,7 +714,8 @@ float fitUnderFullScale (StemMap& stems)
     const float gain = ceiling / peak;
     for (auto* a : all)
         for (auto* x : { &a->left, &a->right })
-            for (auto& v : *x) v *= gain;
+            for (auto& v : *x)
+                v *= gain;
     return 20.0f * std::log10 (gain);
 }
 } // namespace juststem

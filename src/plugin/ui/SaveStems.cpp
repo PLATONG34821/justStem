@@ -13,9 +13,11 @@ namespace
 class SaveStems final : public StemExport, private juce::ThreadWithProgressWindow
 {
 public:
-    SaveStems (SongResultPtr s, int semis, juce::File folder, juce::Component* centreAround, std::function<void()> finished)
+    SaveStems (SongResultPtr s, int semis, juce::File folder, juce::Component* centreAround,
+               std::function<void()> finished)
         : juce::ThreadWithProgressWindow (semis == 0 ? juce::String ("Saving stems")
-                                                     : "Saving stems transposed " + juce::String (semis > 0 ? "+" : "") + juce::String (semis),
+                                                     : "Saving stems transposed " +
+                                                           juce::String (semis > 0 ? "+" : "") + juce::String (semis),
                                           true, true, -1, {}, centreAround),
           song (std::move (s)), semitones (semis), dir (std::move (folder)), onFinished (std::move (finished))
     {
@@ -27,7 +29,7 @@ public:
     {
         signalThreadShouldExit();
         stopThread (-1); // WAV writes check cancellation every 64K frames; never force-kill the thread
-        if (! done) dir.deleteRecursively();
+        if (!done) dir.deleteRecursively();
     }
 
     void cancel() override { signalThreadShouldExit(); }
@@ -38,11 +40,13 @@ public:
     {
         try
         {
-            const auto progress = [this] (double f) {
+            const auto progress = [this] (double f)
+            {
                 setProgress (f);
-                return ! threadShouldExit();
+                return !threadShouldExit();
             };
-            done = semitones == 0 ? copyStems (*song, dir, progress) : saveTransposedStems (*song, semitones, dir, progress);
+            done = semitones == 0 ? copyStems (*song, dir, progress)
+                                  : saveTransposedStems (*song, semitones, dir, progress);
         }
         catch (const std::bad_alloc&)
         {
@@ -63,11 +67,11 @@ public:
         else
         {
             dir.deleteRecursively(); // cancelled or failed: don't leave half a set behind
-            if (error.isNotEmpty() && ! userPressedCancel)
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't save the stems", error);
+            if (error.isNotEmpty() && !userPressedCancel)
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                        "Couldn't save the stems", error);
         }
-        if (auto cb = std::move (onFinished))
-            juce::MessageManager::callAsync (std::move (cb));
+        if (auto cb = std::move (onFinished)) juce::MessageManager::callAsync (std::move (cb));
     }
 
 private:
@@ -86,7 +90,8 @@ std::unique_ptr<StemExport> startSaveStems (SongResultPtr song, int semitones, c
     // A new folder each time ("... stems (2)"), so an earlier export is never overwritten.
     auto name = song->title + " stems";
     if (semitones != 0)
-        name << " (" << (semitones > 0 ? "+" : "") << semitones << ", " << juce::String (song->analysis.key.transposed (semitones).name()) << ")";
+        name << " (" << (semitones > 0 ? "+" : "") << semitones << ", "
+             << juce::String (song->analysis.key.transposed (semitones).name()) << ")";
     const auto dir = dest.getChildFile (juce::File::createLegalFileName (name)).getNonexistentSibling();
     auto exp = std::make_unique<SaveStems> (std::move (song), semitones, dir, centreAround, std::move (onFinished));
     exp->launch();

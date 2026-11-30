@@ -11,11 +11,11 @@ namespace juststem
 {
 struct KeyResult
 {
-    int tonic = 0;          // pitch class, 0 = C
+    int tonic = 0; // pitch class, 0 = C
     bool minor = false;
-    float confidence = 0;   // 0..1: correlation with the key profile, scaled by how many profiles agreed
-    int votes = 0;          // how many of the 3 key profiles chose this key
-    float tuningCents = 0;  // detected tuning offset from A = 440 Hz
+    float confidence = 0;  // 0..1: correlation with the key profile, scaled by how many profiles agreed
+    int votes = 0;         // how many of the 3 key profiles chose this key
+    float tuningCents = 0; // detected tuning offset from A = 440 Hz
 
     std::string name() const;      // "E major", "C# minor"
     std::string shortName() const; // "E", "C#m"
@@ -26,12 +26,12 @@ struct KeyResult
 
 struct TempoResult
 {
-    float bpm = 0;          // the tempo octave is a guess; show bpm / 2 and bpm * 2 as alternatives
+    float bpm = 0; // the tempo octave is a guess; show bpm / 2 and bpm * 2 as alternatives
 };
 
 struct LoudnessResult
 {
-    float integratedLufs = -70;  // EBU R128 / ITU-R BS.1770-4
+    float integratedLufs = -70; // EBU R128 / ITU-R BS.1770-4
     float samplePeakDb = -100;
 };
 

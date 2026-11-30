@@ -1,0 +1,27 @@
+# Shared by the just plug-ins: edit justAudio/shared/.clang-format, then run python3 shared/sync.py.
+# The just plug-ins' C++ style (JUCE's): Allman braces, 4 spaces, a space before call parentheses.
+# Not applied to the whole tree at once; use it for new and edited code (e.g. git clang-format).
+BasedOnStyle: LLVM
+Standard: c++20
+ColumnLimit: 120
+IndentWidth: 4
+UseTab: Never
+BreakBeforeBraces: Allman
+SpaceBeforeParens: NonEmptyParentheses
+SpaceAfterCStyleCast: true
+PointerAlignment: Left
+NamespaceIndentation: None
+AccessModifierOffset: -4
+IndentPPDirectives: None
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLambdasOnASingleLine: All
+AlwaysBreakTemplateDeclarations: Yes
+BreakConstructorInitializers: BeforeColon
+ConstructorInitializerIndentWidth: 4
+ContinuationIndentWidth: 4
+Cpp11BracedListStyle: false
+FixNamespaceComments: true
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+ReflowComments: false

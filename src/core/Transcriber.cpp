@@ -1,6 +1,6 @@
 #include "Transcriber.h"
 
-#if defined (__APPLE__)
+#if defined(__APPLE__)
 #include "CoreMLNet.h"
 #endif
 
@@ -34,12 +34,12 @@ void checkCancel (const std::atomic<bool>& cancel)
 // The GPU first, the CPU as the fallback, like the stem models. On macOS, Core ML runs its own
 // conversion of the model (model::midiCoreMLFile), not the ONNX file: ONNX Runtime's CoreML provider
 // runs Transkun barely faster than the CPU.
-#if defined (_WIN32)
-constexpr Backend midiBackends[] { Backend::DirectML, Backend::CPU };
-#elif defined (__APPLE__)
-constexpr Backend midiBackends[] { Backend::CoreML, Backend::CPU };
+#if defined(_WIN32)
+constexpr Backend midiBackends[]{ Backend::DirectML, Backend::CPU };
+#elif defined(__APPLE__)
+constexpr Backend midiBackends[]{ Backend::CoreML, Backend::CPU };
 #else
-constexpr Backend midiBackends[] { Backend::CPU };
+constexpr Backend midiBackends[]{ Backend::CPU };
 #endif
 
 /** The network run on one segment's features: S and ctx, valid until the next call. */
@@ -74,18 +74,18 @@ int clampVelocity (long v) { return (int) std::clamp (v, 1L, 127L); }
 // From transkun 2.0.1's ModelTransformer.py and pretrained/2.0.conf.
 namespace tk
 {
-    constexpr int rate = 44100, hopSize = 1024, windowSize = 4096, bins = windowSize / 2 + 1;
-    constexpr int mels = 229, windows = 6, tracks = 90, ctxSize = 256;
-    constexpr double eps = 1e-5;
-    constexpr double segmentSeconds = 16, stepSeconds = 8;
-    constexpr int padSamples = 352'800;                                  // ceil((16 - 8) * fs)
-    constexpr int stepSize = 345 * hopSize;                              // ceil(8 * fs / hop) * hop
-    constexpr int segmentSize = 705'600;                                 // ceil(16 * fs)
-    constexpr int startFrame = 344;                                      // floor(8 * fs / hop)
-    constexpr int lastFrame = 689;                                       // round(segmentSize / hop)
-    constexpr int stepFrames = stepSize / hopSize;
-    /** Track k is a pedal (controller 64 or 67, stored negative) or MIDI note 21..108. */
-    constexpr int symbol (int k) { return k == 0 ? -64 : k == 1 ? -67 : k + 19; }
+constexpr int rate = 44100, hopSize = 1024, windowSize = 4096, bins = windowSize / 2 + 1;
+constexpr int mels = 229, windows = 6, tracks = 90, ctxSize = 256;
+constexpr double eps = 1e-5;
+constexpr double segmentSeconds = 16, stepSeconds = 8;
+constexpr int padSamples = 352'800;     // ceil((16 - 8) * fs)
+constexpr int stepSize = 345 * hopSize; // ceil(8 * fs / hop) * hop
+constexpr int segmentSize = 705'600;    // ceil(16 * fs)
+constexpr int startFrame = 344;         // floor(8 * fs / hop)
+constexpr int lastFrame = 689;          // round(segmentSize / hop)
+constexpr int stepFrames = stepSize / hopSize;
+/** Track k is a pedal (controller 64 or 67, stored negative) or MIDI note 21..108. */
+constexpr int symbol (int k) { return k == 0 ? -64 : k == 1 ? -67 : k + 19; }
 } // namespace tk
 
 struct TkNote
@@ -125,21 +125,24 @@ std::vector<TkNote> resolveOverlapping (std::vector<TkNote> notes)
         lastOf[notes[i].symbol] = i;
     }
     std::stable_sort (notes.begin(), notes.end(), earlier);
-    std::erase_if (notes, [] (const TkNote& n) { return ! (n.start < n.end); });
+    std::erase_if (notes, [] (const TkNote& n) { return !(n.start < n.end); });
     return notes;
 }
 } // namespace
 
 namespace transcription
 {
-std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int T, int K, const std::vector<int>& forcedStart)
+std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int T, int K,
+                                                             const std::vector<int>& forcedStart)
 {
-    auto s = [&] (int e, int b, int k) { return S[((std::size_t) e * (std::size_t) T + (std::size_t) b) * (std::size_t) K + (std::size_t) k]; };
+    auto s = [&] (int e, int b, int k)
+    { return S[((std::size_t) e * (std::size_t) T + (std::size_t) b) * (std::size_t) K + (std::size_t) k]; };
     // q[b]: the best score from frame b on; ptr: for each b, -1 (no note starts at b) or the note's end - b - 1.
     std::vector<float> q ((std::size_t) T * (std::size_t) K);
     std::vector<int> ptr ((std::size_t) std::max (0, T - 1) * (std::size_t) K);
     std::vector<float> best ((std::size_t) K);
-    for (int k = 0; k < K; ++k) q[(std::size_t) (T - 1) * K + k] = std::max (0.0f, s (T - 1, T - 1, k));
+    for (int k = 0; k < K; ++k)
+        q[(std::size_t) (T - 1) * K + k] = std::max (0.0f, s (T - 1, T - 1, k));
     for (int b = T - 2; b >= 0; --b)
     {
         int* sel = &ptr[(std::size_t) (T - 2 - b) * K];
@@ -159,7 +162,8 @@ std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int
                     sel[k] = e - b - 1;
                 }
         }
-        for (int k = 0; k < K; ++k) q[(std::size_t) b * K + k] = best[(std::size_t) k] + std::max (0.0f, s (b, b, k));
+        for (int k = 0; k < K; ++k)
+            q[(std::size_t) b * K + k] = best[(std::size_t) k] + std::max (0.0f, s (b, b, k));
     }
 
     std::vector<std::vector<std::pair<int, int>>> result ((std::size_t) K);
@@ -171,7 +175,8 @@ std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int
         {
             const int sel = ptr[(std::size_t) (T - j - 2) * K + k];
             if (s (j, j, k) > 0) out.emplace_back (j, j);
-            if (sel < 0) ++j;
+            if (sel < 0)
+                ++j;
             else
             {
                 const int e = sel + j + 1;
@@ -184,7 +189,8 @@ std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int
     return result;
 }
 
-std::vector<float> transkunFeatures (const std::vector<const float*>& channels, int length, const std::vector<float>& frontEnd, int& nFrames)
+std::vector<float> transkunFeatures (const std::vector<const float*>& channels, int length,
+                                     const std::vector<float>& frontEnd, int& nFrames)
 {
     using namespace tk;
     nFrames = (length + hopSize - 1) / hopSize + 1;
@@ -241,11 +247,13 @@ std::vector<float> transkunFeatures (const std::vector<const float*>& channels, 
             {
                 const float* src = &v[(std::size_t) (f * hopSize)];
                 const float* wv = win + (std::size_t) w * windowSize;
-                for (int i = 0; i < windowSize; ++i) frame[(std::size_t) i] = (src[i] - offset) * scale * wv[i];
+                for (int i = 0; i < windowSize; ++i)
+                    frame[(std::size_t) i] = (src[i] - offset) * scale * wv[i];
                 fft.fft (frame.data(), spec.data());
                 power[0] += spec[0].real() * spec[0].real();
                 power[(std::size_t) bins - 1] += spec[0].imag() * spec[0].imag(); // Nyquist, packed with DC
-                for (int b = 1; b < bins - 1; ++b) power[(std::size_t) b] += std::norm (spec[(std::size_t) b]);
+                for (int b = 1; b < bins - 1; ++b)
+                    power[(std::size_t) b] += std::norm (spec[(std::size_t) b]);
             }
             for (int m = 0; m < mels; ++m)
             {
@@ -265,27 +273,34 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
 {
     using namespace tk;
     const std::filesystem::path model (std::u8string (modelPath.begin(), modelPath.end()));
-    auto sibling = [&] (std::string_view name) { return model.parent_path() / std::filesystem::path (std::u8string (name.begin(), name.end())); };
+    auto sibling = [&] (std::string_view name)
+    { return model.parent_path() / std::filesystem::path (std::u8string (name.begin(), name.end())); };
 
     std::vector<float> frontEnd ((std::size_t) windows * windowSize + (std::size_t) bins * mels);
     {
         std::ifstream in (sibling (model::midiFrontEndFile), std::ios::binary);
         in.read (reinterpret_cast<char*> (frontEnd.data()), (std::streamsize) (frontEnd.size() * sizeof (float)));
-        if (! in || in.peek() != std::char_traits<char>::eof())
-            throw std::runtime_error ("The MIDI model's front end is damaged: " + std::string (model::midiFrontEndFile));
+        if (!in || in.peek() != std::char_traits<char>::eof())
+            throw std::runtime_error ("The MIDI model's front end is damaged: " +
+                                      std::string (model::midiFrontEndFile));
     }
-    const auto u8 = [] (const std::filesystem::path& p) { const auto s = p.u8string(); return std::string (s.begin(), s.end()); };
+    const auto u8 = [] (const std::filesystem::path& p)
+    {
+        const auto s = p.u8string();
+        return std::string (s.begin(), s.end());
+    };
     auto heads = openSession (u8 (sibling (model::midiHeadsFile))); // small: the CPU is enough
-    const char* inNames[] { "featuresBatch" };
-    const char* outNames[] { "S", "ctx" };
-    const char* headInNames[] { "attr" };
-    const char* headOutNames[] { "velLogits", "ofRaw" };
+    const char* inNames[]{ "featuresBatch" };
+    const char* outNames[]{ "S", "ctx" };
+    const char* headInNames[]{ "attr" };
+    const char* headOutNames[]{ "velLogits", "ofRaw" };
 
     // The song padded with 8 s of silence each side, in 16 s segments 8 s apart. The decode of each
     // segment starts where the notes the last one finished ended (forcedStart).
     const auto length = (std::size_t) audio.size() + 2 * (std::size_t) padSamples;
     const int nSegments = (int) ((length + stepSize - 1) / stepSize);
-    auto decode = [&] (const Net& net, Backend backend) {
+    auto decode = [&] (const Net& net, Backend backend)
+    {
         std::vector<int> startPos ((std::size_t) tracks, startFrame);
         std::map<int, std::vector<TkNote>> byType;
         std::vector<float> left ((std::size_t) segmentSize), right ((std::size_t) segmentSize);
@@ -318,7 +333,8 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                     const float* z = ctx + ((std::size_t) k * T + (std::size_t) e) * ctxSize;
                     attr.insert (attr.end(), a, a + ctxSize);
                     attr.insert (attr.end(), z, z + ctxSize);
-                    for (int d = 0; d < ctxSize; ++d) attr.push_back (a[d] * z[d]);
+                    for (int d = 0; d < ctxSize; ++d)
+                        attr.push_back (a[d] * z[d]);
                 }
             const auto nIntervals = (int64_t) (attr.size() / (3 * ctxSize));
 
@@ -327,9 +343,10 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             if (nIntervals > 0)
             {
                 auto attrIn = tensor (attr, { nIntervals, 3 * ctxSize });
-                auto attrOut = heads->Run (Ort::RunOptions {}, headInNames, &attrIn, 1, headOutNames, 2);
+                auto attrOut = heads->Run (Ort::RunOptions{}, headInNames, &attrIn, 1, headOutNames, 2);
                 const float* vel = attrOut[0].GetTensorData<float>(); // [n][128]
-                const float* of = attrOut[1].GetTensorData<float>();  // [n][4]: onset, offset values; onset, offset presence
+                const float* of =
+                    attrOut[1].GetTensorData<float>(); // [n][4]: onset, offset values; onset, offset presence
                 std::size_t n = 0;
                 for (int k = 0; k < tracks; ++k)
                 {
@@ -338,7 +355,8 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                     {
                         const float* v = vel + n * 128;
                         const float* o = of + n * 4;
-                        auto offset = [] (float logit) { return std::clamp ((continuousBernoulliMean (logit) - 0.5) / 0.99, -0.5, 0.5); };
+                        auto offset = [] (float logit)
+                        { return std::clamp ((continuousBernoulliMean (logit) - 0.5) / 0.99, -0.5, 0.5); };
                         TkNote note;
                         note.symbol = symbol (k);
                         note.velocity = (int) (std::max_element (v, v + 128) - v);
@@ -354,7 +372,8 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                 }
                 std::stable_sort (notes.begin(), notes.end(), earlier);
             }
-            for (int k = 0; k < tracks; ++k) startPos[(std::size_t) k] = std::max (lastP[(std::size_t) k] - stepFrames, 0);
+            for (int k = 0; k < tracks; ++k)
+                startPos[(std::size_t) k] = std::max (lastP[(std::size_t) k] - stepFrames, 0);
 
             // Into song time; a note that carries on from the last segment extends it.
             const double beginTime = (double) from / rate - (segmentSeconds - stepSeconds);
@@ -363,9 +382,10 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                 e.start = std::max (e.start + beginTime, 0.0);
                 e.end = std::max (e.end + beginTime, e.start);
                 auto& list = byType[e.symbol];
-                if (! list.empty() && e.start < list.back().end)
+                if (!list.empty() && e.start < list.back().end)
                 {
-                    if (e.hasOnset) list.back() = e;
+                    if (e.hasOnset)
+                        list.back() = e;
                     else
                     {
                         list.back().hasOffset = e.hasOffset;
@@ -389,20 +409,26 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
         {
             if (backend == Backend::CoreML)
             {
-#if defined (__APPLE__)
+#if defined(__APPLE__)
                 const auto package = sibling (model::midiCoreMLFile);
-                if (coremlCache.empty() || ! std::filesystem::is_directory (package)) continue; // not installed
+                if (coremlCache.empty() || !std::filesystem::is_directory (package)) continue; // not installed
                 // Compiled once per conversion, shared by the AU, VST3 and standalone. The manifest names the
                 // package's parts by IDs made anew by every conversion (the weights file alone can stay the same).
-                const auto cacheBase = std::filesystem::path (std::u8string (coremlCache.begin(), coremlCache.end())) / package.stem();
-                CoreMLNet ml (u8 (package), Separator::coremlCacheFolder (u8 (package / "Manifest.json"), u8 (cacheBase)));
+                const auto cacheBase =
+                    std::filesystem::path (std::u8string (coremlCache.begin(), coremlCache.end())) / package.stem();
+                CoreMLNet ml (u8 (package),
+                              Separator::coremlCacheFolder (u8 (package / "Manifest.json"), u8 (cacheBase)));
                 std::vector<std::vector<float>> out;
-                byType = decode ([&] (std::vector<float>& features, int T) {
-                    ml.run (features.data(), { 1, T, mels, windows }, { "S", "ctx" }, out);
-                    if (out[0].size() != (std::size_t) T * T * tracks || out[1].size() != (std::size_t) tracks * T * ctxSize)
-                        throw std::runtime_error ("the Core ML MIDI model is for another segment size");
-                    return std::pair<const float*, const float*> { out[0].data(), out[1].data() };
-                }, backend);
+                byType = decode (
+                    [&] (std::vector<float>& features, int T)
+                    {
+                        ml.run (features.data(), { 1, T, mels, windows }, { "S", "ctx" }, out);
+                        if (out[0].size() != (std::size_t) T * T * tracks ||
+                            out[1].size() != (std::size_t) tracks * T * ctxSize)
+                            throw std::runtime_error ("the Core ML MIDI model is for another segment size");
+                        return std::pair<const float*, const float*>{ out[0].data(), out[1].data() };
+                    },
+                    backend);
 #else
                 (void) coremlCache; // Core ML is macOS only
 #endif
@@ -411,11 +437,14 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             {
                 auto session = openSession (modelPath, backend);
                 std::vector<Ort::Value> out;
-                byType = decode ([&] (std::vector<float>& features, int T) {
-                    auto in = tensor (features, { 1, T, mels, windows });
-                    out = session->Run (Ort::RunOptions {}, inNames, &in, 1, outNames, 2);
-                    return std::pair { out[0].GetTensorData<float>(), out[1].GetTensorData<float>() };
-                }, backend);
+                byType = decode (
+                    [&] (std::vector<float>& features, int T)
+                    {
+                        auto in = tensor (features, { 1, T, mels, windows });
+                        out = session->Run (Ort::RunOptions{}, inNames, &in, 1, outNames, 2);
+                        return std::pair{ out[0].GetTensorData<float>(), out[1].GetTensorData<float>() };
+                    },
+                    backend);
             }
             result.backend = backend;
             break;
@@ -431,14 +460,16 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
     std::vector<TkNote> all;
     for (auto& [symbolValue, list] : byType)
     {
-        if (! list.empty()) list.back().hasOffset = true; // a note still held at the end of the song
+        if (!list.empty()) list.back().hasOffset = true; // a note still held at the end of the song
         for (const auto& e : list)
             if (e.hasOffset) all.push_back (e);
     }
     for (const auto& e : resolveOverlapping (std::move (all)))
     {
-        if (e.symbol > 0) result.notes.push_back ({ e.symbol, e.start, e.end, clampVelocity (e.velocity) });
-        else result.pedals.push_back ({ -e.symbol, e.start, e.end, std::clamp (e.velocity, 0, 127) });
+        if (e.symbol > 0)
+            result.notes.push_back ({ e.symbol, e.start, e.end, clampVelocity (e.velocity) });
+        else
+            result.pedals.push_back ({ -e.symbol, e.start, e.end, std::clamp (e.velocity, 0, 127) });
     }
     return result;
 }

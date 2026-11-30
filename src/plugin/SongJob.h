@@ -15,12 +15,17 @@ namespace juststem
 class SongJob final : private juce::Thread
 {
 public:
-    enum class Kind { YouTube, File, Reload };
+    enum class Kind
+    {
+        YouTube,
+        File,
+        Reload
+    };
 
     struct Status
     {
-        juce::String step;     // human-readable phase
-        double fraction = -1;  // 0..1, or -1 when unknown
+        juce::String step;    // human-readable phase
+        double fraction = -1; // 0..1, or -1 when unknown
         /** During a one-time step with a known typical length (compiling the model): seconds left, 0 once
             it runs over, -1 otherwise. status() works this and `fraction` out from the clock. */
         double secondsLeft = -1;
@@ -32,7 +37,8 @@ public:
     /** @param source  a YouTube link, an audio file path, or (Reload) a saved song folder.
         @param midiModel  model::midiModelFile (its other two files beside it), or none for no MIDI.
         @param allowModelDownload  download the HQ or MIDI model when it's missing (the plug-in), or not (tests). */
-    SongJob (Kind, juce::String source, juce::File modelFile, juce::File midiModel, Finished onFinished, bool allowModelDownload = false);
+    SongJob (Kind, juce::String source, juce::File modelFile, juce::File midiModel, Finished onFinished,
+             bool allowModelDownload = false);
     ~SongJob() override;
 
     void start() { startThread (juce::Thread::Priority::normal); }
@@ -67,8 +73,8 @@ private:
     const juce::File midiModel;
     const Finished onFinished;
     const bool allowModelDownload;
-    std::atomic<bool> cancelled { false };
-    bool abandoned = false; // message thread
+    std::atomic<bool> cancelled{ false };
+    bool abandoned = false;                   // message thread
     mutable juce::CriticalSection statusLock; // guards current, logLines, lastStep, lastTenth
     Status current;
     juce::StringArray logLines;
