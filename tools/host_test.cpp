@@ -114,6 +114,7 @@ int main()
 #endif
 
     juce::StringArray firstParamNames;
+    bool haveReference = false;
     for (const auto& fmt : formats)
     {
         std::printf ("%s\n", fmt.toRawUTF8());
@@ -123,8 +124,21 @@ int main()
 
         juce::StringArray names;
         for (auto* param : ownParams (*p)) names.add (param->getName (256));
-        if (firstParamNames.isEmpty()) firstParamNames = names;
-        check (names == firstParamNames, "Parameter names and order match across formats");
+        // Native parameter IDs determine enumeration order in AU; it need not match VST3.
+        // Sorting preserves duplicate counts, so missing/extra parameters still fail.
+        names.sort (false);
+        if (!haveReference)
+        {
+            firstParamNames = names;
+            haveReference = true;
+        }
+        check (names == firstParamNames, "Parameter names and counts match across formats");
+        if (names != firstParamNames)
+        {
+            std::printf ("    reference: %s\n    actual: %s\n",
+                         firstParamNames.joinIntoString (" | ").toRawUTF8(),
+                         names.joinIntoString (" | ").toRawUTF8());
+        }
 
         // 1. Audio through it, latency stable while it runs
         const bool finite = runNoise (*p, sr, block, 3.0);
