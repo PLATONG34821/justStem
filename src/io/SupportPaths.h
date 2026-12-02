@@ -20,6 +20,14 @@ inline juce::File dataOverride()
     return v.isNotEmpty() && juce::File::isAbsolutePath (v) ? juce::File (v) : juce::File();
 }
 
+/** User presets retain their shipped location, or use <JUSTSTEM_DATA_DIR>/presets for isolated runs. */
+inline juce::File presets()
+{
+    if (const auto o = dataOverride(); o != juce::File()) return o.getChildFile ("presets");
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("Audio/Presets/justStem");
+}
+
 /** The app's data folder, created on demand:
           macOS    ~/Library/Application Support/justStem
           Windows  %APPDATA%\justStem
