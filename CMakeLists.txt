@@ -8,46 +8,9 @@ if(APPLE)
 endif()
 project(justStem VERSION 0.0.9 LANGUAGES ${JUSTSTEM_LANGUAGES})
 
-# Windows: the C++ runtime is linked in (/MT), so justStem doesn't need the Visual C++ Redistributable
-# installed, and an older one the DAW loaded can't affect it. Set before any target, JUCE's and faad's too.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+include(cmake/SuiteSetup.cmake)
+include(cmake/SuiteTargets.cmake)
 
-# windows.h defines min/max macros, which break std::min/std::max calls throughout the code.
-if(WIN32)
-    add_compile_definitions(NOMINMAX)
-endif()
-if(MSVC)
-    add_compile_options(/utf-8) # sources are UTF-8 (the UI's symbols); MSVC otherwise reads them as the system code page
-endif()
-
-# Export only the plug-in entry points (JUCE marks them explicitly). Without this the binary exports thousands
-# of JUCE symbols, and in a JUCE-based host (or next to other JUCE plug-ins) dyld can bind them to the other
-# copy of JUCE and crash.
-set(CMAKE_C_VISIBILITY_PRESET hidden)
-set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-set(CMAKE_OBJC_VISIBILITY_PRESET hidden)
-set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
-set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# Static libraries (juststem_core, faad) are linked into the shared plug-in on Linux; they need -fPIC.
-# Likely cause of the Linux CI failure "final link failed: bad value" (not reproduced locally; see CI).
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
-    # Apple Silicon only: Microsoft ships ONNX Runtime for macOS arm64 only.
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architecture")
-endif()
-
-include(FetchContent)
-# JUCE 8.0.15 (commit 91ad83ae34a81e0833b1a2b0866f54846370ae53), checked like the other downloads:
-# a git tag can be moved, the hash can't.
-FetchContent_Declare(JUCE
-    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.15.tar.gz
-    URL_HASH SHA256=0eafd736286c6e7bb6958d79fce18d42cb654b8e231890d327b7cece379bd156
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(JUCE)
 
 include(cmake/OnnxRuntime.cmake)
 include(cmake/Packaging.cmake)
@@ -126,25 +89,14 @@ set(JUSTSTEM_PLUGIN_SOURCES
     src/plugin/ui/Widgets.cpp)
 
 # Inter (SIL Open Font License), embedded so the UI looks the same on every OS.
-juce_add_binary_data(juststem_fonts SOURCES
-    resources/fonts/Inter-ExtraLight.ttf
-    resources/fonts/Inter-Light.ttf
-    resources/fonts/Inter-Regular.ttf
-    resources/fonts/Inter-SemiBold.ttf)
+juststem_add_fonts(juststem_fonts)
 
 # Settings shared by every JUCE target. The plug-in needs them PUBLIC (JUCE's format wrappers
 # must see the same configuration); the developer tools use PRIVATE. After `scope`: the JUCE modules
 # the target needs besides juce_cryptography (the src/io layer's), e.g. juce::juce_audio_utils for a UI.
-function(juststem_juce_settings target scope)
-    # JUCE_USE_CURL is set by JUCE from each target's NEEDS_CURL (Linux only).
-    target_compile_definitions(${target} ${scope} JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1
-        JUSTSTEM_VERSION="${PROJECT_VERSION}") # for the update check
-    target_link_libraries(${target} PRIVATE
-        juststem_core
-        juce::juce_cryptography
-        ${ARGN}
-        faad)
-endfunction()
+set(JUSTSTEM_ENABLE_MP3 ON)
+set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography faad)
+
 
 # ---------------------------------------------------------------- the plug-in
 set(JUSTSTEM_FORMATS VST3 Standalone)

@@ -113,7 +113,7 @@ int main()
     formats.add ("AudioUnit");
 #endif
 
-    int firstParamCount = -1;
+    juce::StringArray firstParamNames;
     for (const auto& fmt : formats)
     {
         std::printf ("%s\n", fmt.toRawUTF8());
@@ -121,9 +121,10 @@ int main()
         check (p != nullptr, "loads through JUCE's " + fmt + " host");
         if (p == nullptr) continue;
 
-        const int params = ownParams (*p).size();
-        if (firstParamCount < 0) firstParamCount = params;
-        check (params == firstParamCount, juce::String (params) + " parameters, same in every format");
+        juce::StringArray names;
+        for (auto* param : ownParams (*p)) names.add (param->getName (256));
+        if (firstParamNames.isEmpty()) firstParamNames = names;
+        check (names == firstParamNames, "Parameter names and order match across formats");
 
         // 1. Audio through it, latency stable while it runs
         const bool finite = runNoise (*p, sr, block, 3.0);
@@ -146,6 +147,7 @@ int main()
         check (state.getSize() > 0, "Saves a non-empty state (" + juce::String ((int) state.getSize()) + " bytes)");
 
         auto q = load (fm, fmt, sr, block);
+        check (q != nullptr, "A fresh instance loads for session recall");
         if (q != nullptr)
         {
             q->setStateInformation (state.getData(), (int) state.getSize());
@@ -161,6 +163,7 @@ int main()
         }
 
         // 3. Editor through the wrapper
+        check (p->hasEditor(), "Plug-in exposes its editor");
         if (p->hasEditor())
         {
             std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditorAndMakeActive());

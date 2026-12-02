@@ -6,8 +6,6 @@
 namespace juststem::ui
 {
 // ---------------------------------------------------------------------------- fonts
-namespace
-{
 // Shared and released when the last user goes, not at static destruction after the plug-in's fonts are gone.
 struct FontCache final
 {
@@ -18,7 +16,13 @@ struct FontCache final
         juce::Typeface::createSystemTypefaceFor (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize),
     };
 };
-} // namespace
+
+struct FontCacheOwner::Lease
+{
+    juce::SharedResourcePointer<FontCache> resource;
+};
+FontCacheOwner::FontCacheOwner() : cache (std::make_unique<Lease>()) {}
+FontCacheOwner::~FontCacheOwner() = default;
 
 juce::Typeface::Ptr typeface (Weight w)
 {

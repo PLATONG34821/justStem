@@ -53,7 +53,7 @@ private:
     juce::Path icon;
 };
 
-class DashboardLookAndFeel final : public juce::LookAndFeel_V4
+class DashboardLookAndFeel final : public juce::LookAndFeel_V4, private FontCacheOwner
 {
 public:
     DashboardLookAndFeel();

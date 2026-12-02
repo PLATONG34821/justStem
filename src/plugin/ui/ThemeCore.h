@@ -26,6 +26,16 @@ enum class Weight
     SemiBold
 };
 
+class FontCacheOwner
+{
+public:
+    FontCacheOwner();
+    ~FontCacheOwner();
+private:
+    struct Lease;
+    std::unique_ptr<Lease> cache;
+};
+
 /** The embedded Inter face for a weight. */
 juce::Typeface::Ptr typeface (Weight);
 

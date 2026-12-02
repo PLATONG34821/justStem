@@ -1,3 +1,5 @@
+#include "UiTest.h"
+using namespace justtest;
 // juststem_uitest <model.onnx> <--synth | song> <output folder> [--hq]: drives the real plug-in code without a DAW.
 // Renders the editor to PNGs, runs a full split, checks the preview audio and state save/reload.
 #include "../src/io/AudioFiles.h"
@@ -13,20 +15,11 @@
 #include <numbers>
 #include <thread>
 
-static void snapshot (juce::Component& c, const juce::File& f)
-{
-    auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 2.0f);
-    f.deleteFile();
-    juce::FileOutputStream out (f);
-    juce::PNGImageFormat().writeImageToStream (img, out);
-    std::printf ("  snapshot %s\n", f.getFullPathName().toRawUTF8());
-}
 
-static void pumpUntil (const std::function<bool()>& done, int timeoutMs)
+
+static void pumpUntil (const std::function<bool()>& ready, int timeoutMs)
 {
-    const auto end = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
-    while (!done() && juce::Time::getMillisecondCounterHiRes() < end)
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    check (justtest::waitFor (ready, timeoutMs), "Asynchronous operation finishes before timeout");
 }
 
 static double renderRms (justStemProcessor& p, int blocks)
@@ -42,21 +35,6 @@ static double renderRms (justStemProcessor& p, int blocks)
             sum += buf.getRMSLevel (ch, 0, 512) * buf.getRMSLevel (ch, 0, 512);
     }
     return std::sqrt (sum / (2.0 * blocks));
-}
-
-/** The first child of `parent` that is a T (and passes `pred`, if given). */
-template <typename T>
-static T* findChild (juce::Component& parent, const std::function<bool (T&)>& pred = {})
-{
-    for (auto* c : parent.getChildren())
-        if (auto* t = dynamic_cast<T*> (c); t != nullptr && (!pred || pred (*t))) return t;
-    return nullptr;
-}
-
-/** The child button called `name` (icon-only buttons are named for this). */
-static juce::Button* findButton (juce::Component& parent, const juce::String& name)
-{
-    return findChild<juce::Button> (parent, [&] (juce::Button& b) { return b.getName() == name; });
 }
 
 /** Render `blocks` blocks of 512 at the prepared rate; returns the left channel. */

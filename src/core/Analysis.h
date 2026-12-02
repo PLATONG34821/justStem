@@ -1,4 +1,5 @@
 #pragma once
+#include "Loudness.h"
 
 #include "Audio.h"
 #include "Chords.h"
@@ -64,5 +65,5 @@ SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness);
 ChordResult detectSongChords (const StereoAudio& mix, const StemMap& stems, float bpm, const KeyResult& key);
 
 /** K-weighting biquad coefficients for a sample rate: {b0,b1,b2,a1,a2} for the shelf, then the high-pass. */
-std::array<std::array<double, 5>, 2> kWeightingCoefficients (double rate);
+
 } // namespace juststem
