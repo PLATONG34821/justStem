@@ -2,9 +2,11 @@
 using namespace justtest;
 // juststem_uitest <model.onnx> <--synth | song> <output folder> [--hq]: drives the real plug-in code without a DAW.
 // Renders the editor to PNGs, runs a full split, checks the preview audio and state save/reload.
+#include "../src/io/AppPaths.h"
 #include "../src/io/AudioFiles.h"
 #include "../src/plugin/PluginEditor.h"
 #include "../src/plugin/PluginProcessor.h"
+#include "../src/plugin/ui/StoragePanel.h"
 
 #include "Check.h"
 #include <cmath>
@@ -52,11 +54,200 @@ static std::vector<float> render (justStemProcessor& p, int blocks)
     return out;
 }
 
+static void runOfflineRegressionChecks()
+{
+    std::printf ("Offline regression checks\n");
+
+    const auto root = juststem::paths::stems().getChildFile ("offline-regression-" + juce::Uuid().toString());
+    const auto outside = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("juststem-outside-" + juce::Uuid().toString());
+    root.createDirectory();
+    outside.createDirectory();
+    outside.getChildFile ("info.json").replaceWithText ("{\"title\":\"Outside\"}");
+
+    juststem::SongResult song;
+    song.title = "OfflineTest";
+    song.folder = root;
+    song.durationSeconds = 0.25;
+    song.model = "test";
+    const int n = juststem::sampleRate / 4;
+    for (auto s : juststem::stemOrder)
+    {
+        juststem::StereoAudio a;
+        a.left.assign ((size_t) n, s == juststem::Stem::Vocals ? 0.1f : 0.02f);
+        a.right = a.left;
+        song.stems[s] = std::move (a);
+    }
+    song.analysis.tempo.bpm = 120.0f;
+    song.analysis.chords.beats = { 0.0, 0.125 };
+    juststem::saveSong (song);
+
+    // 1. SongResult::loadSong sanitizes corrupted bpm, unsorted beats and out-of-range chord segments.
+    auto info = juce::JSON::parse (song.infoFile());
+    if (auto* obj = info.getDynamicObject())
+    {
+        obj->setProperty ("bpm", 1.0e9);
+        obj->setProperty ("beats", juce::Array<juce::var>{ 0.2, -1.0, 0.1, 0.25 });
+        juce::Array<juce::var> segs;
+        segs.add (juce::Array<juce::var>{ 0.25, 0.30, 99, 99, 99 }); // later + out-of-range
+        segs.add (juce::Array<juce::var>{ -0.1, 0.1, 0, 0, -1 });   // negative start: dropped
+        segs.add (juce::Array<juce::var>{ 0.0, 0.15, 9, 1, -1 });   // earliest
+        segs.add (juce::Array<juce::var>{ 0.15, 0.25, 0, 0, -1 });  // middle
+        obj->setProperty ("chords", segs);
+    }
+    song.infoFile().replaceWithText (juce::JSON::toString (info));
+    const auto loaded = juststem::loadSong (root);
+    bool beatsMonotonic = loaded->analysis.chords.beats.size() == 2;
+    for (size_t i = 0; i < loaded->analysis.chords.beats.size(); ++i)
+    {
+        const double b = loaded->analysis.chords.beats[i];
+        beatsMonotonic = beatsMonotonic && std::isfinite (b) && b >= 0.0 &&
+                         (i == 0 || b > loaded->analysis.chords.beats[i - 1]);
+    }
+    bool chordsOrdered = loaded->analysis.chords.segments.size() == 3;
+    for (size_t i = 0; i < loaded->analysis.chords.segments.size(); ++i)
+    {
+        const auto& seg = loaded->analysis.chords.segments[i];
+        chordsOrdered = chordsOrdered && std::isfinite (seg.start) && std::isfinite (seg.end) && seg.start >= 0.0 &&
+                        seg.end > seg.start && seg.chord.root >= 0 && seg.chord.root < 12 &&
+                        (int) seg.chord.quality >= 0 && (int) seg.chord.quality < juststem::numChordQualities &&
+                        (i == 0 || seg.start >= loaded->analysis.chords.segments[i - 1].start);
+    }
+    check (std::isfinite (loaded->analysis.tempo.bpm) && loaded->analysis.tempo.bpm >= 0.0f &&
+               loaded->analysis.tempo.bpm <= 400.0f && beatsMonotonic && chordsOrdered,
+           "loadSong clamps extreme bpm and enforces monotonic finite beats and chords");
+
+    // 2. StemPlayer handles extreme sample rates, followHost toggles and transpose safely.
+    {
+        juststem::StemPlayer player;
+        player.prepare (1.0, 512);
+        player.prepare (1e9, 512);
+        player.prepare (0.0, 512);
+        player.prepare (std::numeric_limits<double>::quiet_NaN(), 512);
+        player.prepare (48000.0, 512);
+        player.setSong (loaded);
+        player.setFollowHost (true);
+        player.setTranspose (2);
+        player.setPlaying (true);
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        bool finite = true;
+        for (int i = 0; i < 8; ++i)
+        {
+            buf.clear();
+            player.process (buf, (double) i * (512.0 / 48000.0));
+            for (int ch = 0; ch < 2; ++ch)
+                for (int sIdx = 0; sIdx < 512; ++sIdx)
+                    finite = finite && std::isfinite (buf.getSample (ch, sIdx));
+        }
+        player.setFollowHost (false);
+        buf.clear();
+        player.process (buf, -1.0);
+        check (finite, "StemPlayer survives extreme prepare rates, followHost toggles and transpose");
+    }
+
+    // 3. SongJob::abandon stress + off-thread justStemProcessor destruction during active SongJob.
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            auto j = std::make_unique<juststem::SongJob> (
+                i % 2 == 0 ? juststem::SongJob::Kind::Reload : juststem::SongJob::Kind::File,
+                i % 2 == 0 ? root.getFullPathName() : root.getChildFile ("missing.wav").getFullPathName(),
+                juce::File(), juce::File(), [] (juststem::SongResultPtr, juce::String) { return false; }, false);
+            j->start();
+            juststem::SongJob::abandon (std::move (j));
+        }
+        pumpUntil ([] { return juststem::SongJob::numAbandoned() == 0; }, 30000);
+
+        auto offProc = std::make_unique<justStemProcessor> (juce::File());
+        offProc->openSaved (root);
+        std::thread ([p = std::move (offProc)]() mutable { p.reset(); }).join();
+        pumpUntil ([] { return juststem::SongJob::numAbandoned() == 0; }, 30000);
+        check (juststem::SongJob::numAbandoned() == 0,
+               "SongJob::abandon stress and off-thread processor destruction unwind cleanly");
+    }
+
+    // 4. StoragePanel synchronous shallow button state + async scan & join on teardown.
+    {
+        auto findClearModels = [] (juststem::ui::StoragePanel& panel) -> juce::Button*
+        {
+            return findChild<juce::Button> (panel, [] (juce::Button& b)
+                                            { return b.getTitle() == "Remove downloaded AI models"; });
+        };
+        juststem::ui::StoragePanel panel ([] { return juce::File(); }, [] { return false; },
+                                          [] { return juce::Array<juce::File>(); }, [] { return false; });
+        panel.refresh();
+        auto* btn = findClearModels (panel);
+        const bool initiallyEnabled = btn != nullptr && btn->isEnabled();
+        const auto tmpZip = juststem::paths::models().getChildFile ("uitest-temp.zip");
+        const auto tmpUnpack = juststem::paths::models().getChildFile ("uitest-temp.unpack-123");
+        tmpZip.replaceWithText ("zip");
+        tmpUnpack.createDirectory();
+        panel.refresh();
+        const bool enabledWithTemp = btn != nullptr && btn->isEnabled();
+        tmpZip.deleteFile();
+        tmpUnpack.deleteRecursively();
+        panel.refresh();
+        const bool matchesInitialAfterDelete = btn != nullptr && btn->isEnabled() == initiallyEnabled;
+        justtest::pumpMs (50);
+        check (enabledWithTemp && matchesInitialAfterDelete,
+               "StoragePanel updates Remove models button synchronously for .zip/.unpack leftovers and scans cleanly");
+    }
+
+    // 5. setStateInformation refuses folders outside paths::stems() and empty state clears loaded song.
+    {
+        auto stateProc = std::make_unique<justStemProcessor> (juce::File());
+        stateProc->openSaved (root);
+        pumpUntil ([&] { return stateProc->getSong() != nullptr && !stateProc->isBusy(); }, 30000);
+        juce::MemoryBlock validState;
+        stateProc->getStateInformation (validState);
+
+        juce::ValueTree badState ("justStem");
+        badState.setProperty ("folder", outside.getFullPathName(), nullptr);
+        juce::MemoryBlock badData;
+        {
+            juce::MemoryOutputStream out (badData, false);
+            badState.writeToStream (out);
+        }
+        stateProc->setStateInformation (badData.getData(), (int) badData.getSize());
+        pumpUntil ([&] { return stateProc->getSong() == nullptr && !stateProc->isBusy(); }, 10000);
+        const bool refusedOutside = stateProc->getSong() == nullptr;
+
+        stateProc->setStateInformation (validState.getData(), (int) validState.getSize());
+        pumpUntil ([&] { return stateProc->getSong() != nullptr && !stateProc->isBusy(); }, 30000);
+        const bool reloadedValid = stateProc->getSong() != nullptr;
+
+        juce::ValueTree emptyState ("justStem");
+        juce::MemoryBlock emptyData;
+        {
+            juce::MemoryOutputStream out (emptyData, false);
+            emptyState.writeToStream (out);
+        }
+        stateProc->setStateInformation (emptyData.getData(), (int) emptyData.getSize());
+        pumpUntil ([&] { return stateProc->getSong() == nullptr && !stateProc->isBusy(); }, 10000);
+        const bool clearedOnEmpty = stateProc->getSong() == nullptr;
+
+        check (refusedOutside && reloadedValid && clearedOnEmpty,
+               "setStateInformation confines folders to paths::stems() and clears song on empty state");
+    }
+
+    root.deleteRecursively();
+    outside.deleteRecursively();
+}
+
 int main (int argc, char** argv)
 {
+    if (argc == 2 && std::string (argv[1]) == "--offline-checks")
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        checkWaitHelpers();
+        runOfflineRegressionChecks();
+        return finishChecks();
+    }
     if (argc < 4)
     {
-        std::fprintf (stderr, "usage: juststem_uitest <model.onnx> <--synth | song> <output folder> [--hq]\n");
+        std::fprintf (stderr, "usage: juststem_uitest <model.onnx> <--synth | song> <output folder> [--hq]\n"
+                              "       juststem_uitest --offline-checks\n");
         return 2;
     }
     const bool hq = argc > 4 && std::string (argv[4]) == "--hq";
@@ -929,6 +1120,7 @@ int main (int argc, char** argv)
 
     editor.reset();
     proc2.reset();
+    runOfflineRegressionChecks();
     s->folder.deleteRecursively(); // the test's own stems
     if (useSynth) song.deleteFile();
     return finishChecks();

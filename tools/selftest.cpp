@@ -8,6 +8,7 @@
 #include "../src/core/Transcriber.h"
 #include "../src/io/AudioFiles.h"
 #include "../src/io/M4aDecoder.h"
+#include "../src/io/Storage.h"
 #include "../src/io/ToolInstaller.h"
 #include "../src/io/UpdateCheck.h"
 #include "../src/io/YouTube.h"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <initializer_list>
 #include <limits>
 #include <numbers>
@@ -726,13 +728,21 @@ int analysisSelftest()
         const auto nanChords = detectChordsOnBeats (nanPeaks, 2.0, { 0.0, 0.5, 1.0, 1.5 }, sampleRate, 120.0f, {});
         check (!nanChords.segments.empty(), "detectChordsOnBeats survives NaN peak magnitudes");
 
-        // Mid-file cancellation in writeWav removes the partial file.
+        // Mid-file cancellation in writeWav discards partial temporary output and leaves existing target intact.
         StereoAudio longAudio;
         longAudio.left.assign (200000, 0.1f);
         longAudio.right.assign (200000, 0.1f);
+        const auto cancelTarget = juce::File::createTempFile (".wav");
+        cancelTarget.deleteFile();
         int chunks = 0;
-        const bool wrote = writeWav (wavFile, longAudio, 24, [&] { return ++chunks <= 1; });
-        check (!wrote && !wavFile.existsAsFile(), "cancelled writeWav stops mid-file and deletes partial output");
+        const bool wroteNew = writeWav (cancelTarget, longAudio, 24, [&] { return ++chunks <= 1; });
+        check (!wroteNew && !cancelTarget.existsAsFile(),
+               "cancelled writeWav stops mid-file without creating target output");
+        chunks = 0;
+        const juce::int64 prevSize = wavFile.getSize();
+        const bool wroteOverwrite = writeWav (wavFile, longAudio, 24, [&] { return ++chunks <= 1; });
+        check (!wroteOverwrite && wavFile.existsAsFile() && wavFile.getSize() == prevSize,
+               "cancelled writeWav preserves an existing target file via TemporaryFile");
         wavFile.deleteFile();
 
         bool badRateRejected = false;
@@ -950,6 +960,267 @@ int analysisSelftest()
         check (stems.size() == numStems && sdrL > 50.0 && sdrR > 50.0,
                "STFT forward/inverse roundtrip across chunks (SI-SDR L " + juce::String (sdrL, 1).toStdString() +
                    " dB, R " + juce::String (sdrR, 1).toStdString() + " dB)");
+    }
+
+    std::printf ("M4A hardened parsing\n");
+    {
+        auto be16 = [] (std::uint16_t v) { return std::string{ (char) (v >> 8), (char) v }; };
+        auto be32 = [] (std::uint32_t v)
+        { return std::string{ (char) (v >> 24), (char) (v >> 16), (char) (v >> 8), (char) v }; };
+        auto box = [&] (const char* fourcc, const std::string& body)
+        { return be32 ((std::uint32_t) (8 + body.size())) + std::string (fourcc, 4) + body; };
+        auto fullBox = [&] (const char* fourcc, juce::uint8 ver, std::uint32_t flags, const std::string& body)
+        {
+            const std::string hdr{ (char) ver, (char) (flags >> 16), (char) (flags >> 8), (char) flags };
+            return box (fourcc, hdr + body);
+        };
+        auto buildMp4 = [&] (const std::string& esdsPayload, std::uint32_t sampleSize)
+        {
+            const std::string mp4aBody = std::string (28, '\0') + fullBox ("esds", 0, 0, esdsPayload);
+            const std::string stsd = fullBox ("stsd", 0, 0, be32 (1) + box ("mp4a", mp4aBody));
+            const std::string stsz = fullBox ("stsz", 0, 0, be32 (0) + be32 (1) + be32 (sampleSize));
+            const std::string stco = fullBox ("stco", 0, 0, be32 (1) + be32 (0));
+            const std::string stsc = fullBox ("stsc", 0, 0, be32 (1) + be32 (1) + be32 (1) + be32 (1));
+            const std::string stbl = box ("stbl", stsd + stsz + stco + stsc);
+            const std::string minf = box ("minf", stbl);
+            const std::string mdhd = fullBox ("mdhd", 0, 0, be32 (0) + be32 (0) + be32 (44100) + be32 (0) + be32 (0));
+            const std::string hdlr = fullBox ("hdlr", 0, 0, be32 (0) + "soun" + std::string (12, '\0'));
+            const std::string mdia = box ("mdia", mdhd + hdlr + minf);
+            const std::string tkhd = fullBox ("tkhd", 0, 1, be32 (0) + be32 (0) + be32 (1) + std::string (68, '\0'));
+            const std::string moov = box ("moov", box ("trak", tkhd + mdia));
+            return box ("ftyp", "isom" + be32 (0) + "isom") + moov;
+        };
+
+        const auto tmpMp4 = juce::File::createTempFile (".m4a");
+        const std::string validEsds = std::string{ 0x03, 0x19, 0x00, 0x01, 0x00, 0x04, 0x11, 0x40, 0x15 } +
+                                      std::string (10, '\0') + std::string{ 0x05, 0x02, 0x12, 0x10 };
+        const auto hugeSample = buildMp4 (validEsds, 0x70000000u);
+        tmpMp4.replaceWithData (hugeSample.data(), hugeSample.size());
+        bool hugeRejected = false;
+        try
+        {
+            (void) decodeM4a (tmpMp4, maxSongSeconds);
+        }
+        catch (const std::exception&)
+        {
+            hugeRejected = true;
+        }
+        check (hugeRejected, "M4A decoder rejects huge stsz sample size before packet allocation");
+
+        const std::string truncEsds{ 0x03, 0x05, 0x00, 0x01, (char) 0x80 }; // dependsOn flag set, zero bytes left
+        const auto corrupt = buildMp4 (truncEsds, 16);
+        tmpMp4.replaceWithData (corrupt.data(), corrupt.size());
+        bool corruptRejected = false;
+        try
+        {
+            (void) decodeM4a (tmpMp4, maxSongSeconds);
+        }
+        catch (const std::exception&)
+        {
+            corruptRejected = true;
+        }
+        check (corruptRejected, "M4A decoder rejects truncated esds descriptor bounds cleanly");
+
+        const std::string shortHdlr = box ("ftyp", "isom" + be32 (0) + "isom") +
+                                      box ("moov", box ("trak", box ("mdia", fullBox ("hdlr", 0, 0, "xy"))));
+        const std::string truncTfhdMp4 =
+            box ("ftyp", "isom" + be32 (0) + "isom") +
+            box ("moov",
+                 box ("trak",
+                      fullBox ("tkhd", 0, 1, be32 (0) + be32 (0) + be32 (1) + std::string (68, '\0')) +
+                          box ("mdia", fullBox ("mdhd", 0, 0, be32 (0) + be32 (0) + be32 (44100) + std::string (8, '\0')) +
+                                           fullBox ("hdlr", 0, 0, be32 (0) + "soun" + std::string (12, '\0')) +
+                                           box ("minf", box ("stbl", fullBox ("stsd", 0, 0,
+                                                                              be32 (1) + box ("mp4a", std::string (28, '\0') +
+                                                                                                           fullBox ("esds", 0, 0, validEsds))))))) +
+                     box ("mvex", fullBox ("trex", 0, 0, be32 (1) + std::string (16, '\0')))) +
+            box ("moof", box ("traf", fullBox ("tfhd", 0, 0x01, be32 (1)))); // base-offset flag set, zero bytes left
+        auto throwsDecode = [&] (const std::string& bytes)
+        {
+            tmpMp4.replaceWithData (bytes.data(), bytes.size());
+            try
+            {
+                (void) decodeM4a (tmpMp4, maxSongSeconds);
+                return false;
+            }
+            catch (const std::exception&)
+            {
+                return true;
+            }
+        };
+        check (throwsDecode (shortHdlr) && throwsDecode (truncTfhdMp4),
+               "M4A decoder rejects truncated hdlr and tfhd boxes cleanly");
+        tmpMp4.deleteFile();
+    }
+
+    std::printf ("YouTube URL validation\n");
+    {
+        check (!isYouTubeLink ("https://www.youtube.com/watch?v=abc\t--exec=id") &&
+                   !isYouTubeLink ("https://www.youtube.com/watch?v=\"abc\"") &&
+                   !isYouTubeLink ("https://www.youtube.com\\watch?v=abc") &&
+                   !isYouTubeLink ("https://www.youtube.com/redirect?q=https://evil.com") &&
+                   !isYouTubeLink ("https://www.youtube.com:8080/watch?v=abc") &&
+                   !isYouTubeLink ("https://evil.youtube.com/watch?v=abc") &&
+                   !isYouTubeLink ("ftp://www.youtube.com/watch?v=abc"),
+               "YouTube validator rejects control chars, quotes, backslashes, /redirect, ports, subdomains, non-HTTP");
+        check (isYouTubeLink ("https://www.youtube.com/@artist") && isYouTubeLink ("youtube.com/watch?v=dQw4w9WgXcQ") &&
+                   isYouTubeLink ("https://youtu.be/dQw4w9WgXcQ") &&
+                   normalizeYouTubeLink ("youtube.com/watch?v=dQw4w9WgXcQ") == "https://youtube.com/watch?v=dQw4w9WgXcQ" &&
+                   normalizeYouTubeLink ("https://evil.youtube.com/watch?v=abc").isEmpty(),
+               "YouTube validator accepts valid @handle/youtu.be/bare links and normalizes scheme");
+    }
+
+    std::printf ("Storage symlink & boundary safety\n");
+    {
+        const auto tmpRoot = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                 .getChildFile ("juststem-storage-test-" + juce::Uuid().toString());
+        tmpRoot.createDirectory();
+        const auto realFile = tmpRoot.getChildFile ("stem.flac");
+        std::string payload (64, 'a');
+        realFile.replaceWithData (payload.data(), payload.size());
+#if !JUCE_WINDOWS
+        std::error_code ec;
+        const std::string linkUtf8 = tmpRoot.getChildFile ("loop").getFullPathName().toStdString();
+        std::filesystem::create_directory_symlink (".", std::filesystem::path (std::u8string (linkUtf8.begin(), linkUtf8.end())), ec);
+#endif
+        check (storage::folderSize (tmpRoot) == 64, "storage::folderSize skips symlinks and terminates on cycles");
+
+        const auto outsideDir = tmpRoot.getChildFile ("outside-song");
+        outsideDir.createDirectory();
+        outsideDir.getChildFile ("info.json").replaceWithText ("{\"title\":\"Outside\"}");
+        const storage::SavedSong outsideSong{ "Outside", outsideDir, 64, juce::Time::getCurrentTime() };
+        check (!storage::moveSongToTrash (outsideSong) && outsideDir.isDirectory(),
+               "storage::moveSongToTrash refuses folders outside paths::stems()");
+        tmpRoot.deleteRecursively();
+    }
+
+    std::printf ("Safe ZIP extraction\n");
+    {
+        auto crc32 = [] (const std::string& data)
+        {
+            std::uint32_t c = 0xffffffffu;
+            for (unsigned char b : data)
+            {
+                c ^= b;
+                for (int k = 0; k < 8; ++k)
+                    c = (c & 1) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
+            }
+            return c ^ 0xffffffffu;
+        };
+        auto le16 = [] (std::uint16_t v) { return std::string{ (char) v, (char) (v >> 8) }; };
+        auto le32 = [] (std::uint32_t v)
+        { return std::string{ (char) v, (char) (v >> 8), (char) (v >> 16), (char) (v >> 24) }; };
+        auto buildZip = [&] (const std::string& name, const std::string& content, std::uint16_t versionMade,
+                             std::uint32_t extAttr)
+        {
+            const std::uint32_t crc = crc32 (content);
+            const std::uint32_t sz = (std::uint32_t) content.size();
+            const std::uint16_t nlen = (std::uint16_t) name.size();
+            const std::string local = "PK\x03\x04" + le16 (20) + le16 (0) + le16 (0) + le16 (0) + le16 (0) +
+                                      le32 (crc) + le32 (sz) + le32 (sz) + le16 (nlen) + le16 (0) + name + content;
+            const std::string cd = "PK\x01\x02" + le16 (versionMade) + le16 (20) + le16 (0) + le16 (0) + le16 (0) +
+                                   le16 (0) + le32 (crc) + le32 (sz) + le32 (sz) + le16 (nlen) + le16 (0) +
+                                   le16 (0) + le16 (0) + le16 (0) + le32 (extAttr) + le32 (0) + name;
+            const std::string eocd = "PK\x05\x06" + le16 (0) + le16 (0) + le16 (1) + le16 (1) +
+                                     le32 ((std::uint32_t) cd.size()) + le32 ((std::uint32_t) local.size()) + le16 (0);
+            return local + cd + eocd;
+        };
+
+        const auto zipTmp = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("juststem-zip-test-" + juce::Uuid().toString());
+        zipTmp.createDirectory();
+        const auto zipFile = zipTmp.getChildFile ("test.zip");
+        auto throwsExtract = [&] (const std::string& bytes, const juce::String& subName, juce::int64 maxBytes)
+        {
+            zipFile.replaceWithData (bytes.data(), bytes.size());
+            const auto out = zipTmp.getChildFile (subName);
+            out.createDirectory();
+            try
+            {
+                extractZipSafe (zipFile, out, {}, maxBytes);
+                return false;
+            }
+            catch (const std::exception&)
+            {
+                return true;
+            }
+        };
+
+        check (throwsExtract (buildZip ("sym", "/etc/passwd", 3u << 8, 0120777u << 16), "sym", 4096) &&
+                   throwsExtract (buildZip ("../escape.txt", "bad", 0, 0), "trav", 4096) &&
+                   throwsExtract (buildZip ("big.bin", std::string (64, 'x'), 0, 0), "big", 16),
+               "extractZipSafe rejects symlinks, parent traversal and oversized entries");
+
+        // ZIP bomb check: compress 512 repeated bytes, then patch declared uncompressedSize to 4 in headers.
+        const std::string bombPayload (512, 'Z');
+        juce::ZipFile::Builder zb;
+        zb.addEntry (std::make_unique<juce::MemoryInputStream> (bombPayload.data(), bombPayload.size(), true), 9,
+                     "bomb.bin", juce::Time::getCurrentTime());
+        juce::MemoryBlock bombMb;
+        {
+            juce::MemoryOutputStream mos (bombMb, false);
+            zb.writeToStream (mos, nullptr);
+        }
+        std::string bombBytes (static_cast<const char*> (bombMb.getData()), bombMb.getSize());
+        const auto lfPos = bombBytes.find ("PK\x03\x04");
+        const auto cdPos = bombBytes.find ("PK\x01\x02");
+        if (lfPos != std::string::npos && cdPos != std::string::npos)
+        {
+            const std::string fakeSz = le32 (4);
+            bombBytes.replace (lfPos + 22, 4, fakeSz);
+            bombBytes.replace (cdPos + 24, 4, fakeSz);
+        }
+        check (throwsExtract (bombBytes, "bomb", 32),
+               "extractZipSafe aborts compressed ZIP bombs exceeding maxUncompressedBytes mid-stream");
+
+        const auto goodBytes = buildZip ("hello.txt", "justStem", 0, 0);
+        zipFile.replaceWithData (goodBytes.data(), goodBytes.size());
+        const auto goodOut = zipTmp.getChildFile ("good");
+        goodOut.createDirectory();
+        extractZipSafe (zipFile, goodOut);
+        check (goodOut.getChildFile ("hello.txt").loadFileAsString() == "justStem",
+               "extractZipSafe extracts valid archives intact");
+        zipTmp.deleteRecursively();
+    }
+
+    std::printf ("Transcriber semiCrfDecode & PitchShifter splitComputation\n");
+    {
+        const auto emptyT = transcription::semiCrfDecode (nullptr, 0, 3, { 0, 0, 0 });
+        const auto negT = transcription::semiCrfDecode (nullptr, -2, 3, { 0, 0, 0 });
+        constexpr int T = 4, K = 2;
+        std::vector<float> scores ((size_t) T * T * K, 0.0f);
+        scores[((size_t) 2 * T + 1) * K + 0] = 3.0f;
+        const auto zeroK = transcription::semiCrfDecode (scores.data(), T, 0, {});
+        const auto oddForce = transcription::semiCrfDecode (scores.data(), T, K, { -5, 100 });
+        check (emptyT.size() == 3 && emptyT[0].empty() && negT.size() == 3 && negT[0].empty() && zeroK.empty() &&
+                   oddForce.size() == 2 && oddForce[0] == std::vector<std::pair<int, int>>{ { 1, 2 } } &&
+                   oddForce[1].empty(),
+               "semiCrfDecode handles non-positive T, non-positive K and out-of-range forcedStart safely");
+
+        PitchShifter shifter;
+        shifter.prepare (2, 44100.0, 512, true);
+        shifter.setSemitones (2.0f);
+        std::vector<float> inL (512), inR (512), outL (512), outR (512);
+        const float* inPtrs[2]{ inL.data(), inR.data() };
+        float* outPtrs[2]{ outL.data(), outR.data() };
+        bool allFinite = shifter.latency() > 0;
+        double energy = 0.0;
+        for (int b = 0; b < 32; ++b)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const double ph = 2.0 * std::numbers::pi * 220.0 * ((double) (b * 512 + i) / 44100.0);
+                inL[(size_t) i] = inR[(size_t) i] = (float) (0.25 * std::sin (ph));
+            }
+            shifter.process (inPtrs, outPtrs, 512);
+            for (int i = 0; i < 512; ++i)
+            {
+                allFinite = allFinite && std::isfinite (outL[(size_t) i]) && std::isfinite (outR[(size_t) i]);
+                energy += (double) outL[(size_t) i] * outL[(size_t) i];
+            }
+        }
+        check (allFinite && energy > 1e-3,
+               "PitchShifter::prepare(splitComputation=true) runs without NaNs or silence");
     }
 
     std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (std::to_string (failures) + " FAILED").c_str());
