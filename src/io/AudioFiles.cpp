@@ -86,7 +86,8 @@ DecodedAudio readWithJuce (const juce::File& file, double maxSeconds)
     std::unique_ptr<juce::AudioFormatReader> reader (formats().createReaderFor (file));
     if (reader == nullptr)
         throw std::runtime_error ("Couldn't read \"" + file.getFileName().toStdString() + "\" as audio");
-    if (!std::isfinite (reader->sampleRate) || reader->sampleRate <= 0 || reader->lengthInSamples <= 0)
+    if (!std::isfinite (reader->sampleRate) || reader->sampleRate <= 0 || reader->lengthInSamples <= 0 ||
+        reader->numChannels == 0)
         throw std::runtime_error ("The audio file is empty");
     if (reader->sampleRate < minAudioSampleRate || reader->sampleRate > maxAudioSampleRate)
         throw std::runtime_error ("Unsupported sample rate in \"" + file.getFileName().toStdString() + "\"");
@@ -173,8 +174,8 @@ namespace
 bool writeWith (juce::AudioFormat& format, const juce::File& file, const StereoAudio& audio, int bitsPerSample,
                 const std::function<bool()>& shouldContinue = {})
 {
-    file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+    juce::TemporaryFile temp (file);
+    std::unique_ptr<juce::OutputStream> stream (temp.getFile().createOutputStream());
     if (stream == nullptr) throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
     auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions{}
                                                       .withSampleRate (sampleRate)
@@ -189,7 +190,6 @@ bool writeWith (juce::AudioFormat& format, const juce::File& file, const StereoA
         if (shouldContinue && !shouldContinue())
         {
             writer.reset();
-            file.deleteFile();
             return false;
         }
         const int n = (int) std::min (chunk, total - done);
@@ -197,6 +197,9 @@ bool writeWith (juce::AudioFormat& format, const juce::File& file, const StereoA
         if (!writer->writeFromFloatArrays (channels, 2, n))
             throw std::runtime_error ("Error while writing " + file.getFullPathName().toStdString());
     }
+    writer.reset();
+    if (!temp.overwriteTargetFileWithTemporary())
+        throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
     return true;
 }
 } // namespace
@@ -221,9 +224,13 @@ namespace
 {
 void writeMidiFile (const juce::File& file, const juce::MidiFile& midi)
 {
-    file.deleteFile();
-    juce::FileOutputStream out (file);
-    if (!out.openedOk() || !midi.writeTo (out) || (out.flush(), out.getStatus().failed()))
+    juce::TemporaryFile temp (file);
+    {
+        juce::FileOutputStream out (temp.getFile());
+        if (!out.openedOk() || !midi.writeTo (out) || (out.flush(), out.getStatus().failed()))
+            throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
+    }
+    if (!temp.overwriteTargetFileWithTemporary())
         throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
 }
 } // namespace

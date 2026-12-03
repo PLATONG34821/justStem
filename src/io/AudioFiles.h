@@ -20,8 +20,9 @@ std::runtime_error songTooLong (double maxSeconds = maxSongSeconds);
     The same decoders on every OS. Throws std::runtime_error if the file can't be read or is too long. */
 StereoAudio loadAudioFile (const juce::File& file, double maxSeconds = maxSongSeconds);
 
-/** Write 44.1 kHz stereo as a WAV file (replacing it). If `shouldContinue` returns false part-way,
-    deletes the partial file and returns false. Throws std::runtime_error on I/O errors. */
+/** Write 44.1 kHz stereo as a WAV file (atomically replacing it). If `shouldContinue` returns false part-way,
+    discards the partial temporary file (leaving any existing target untouched) and returns false.
+    Throws std::runtime_error on I/O errors. */
 bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSample = 24,
                const std::function<bool()>& shouldContinue = {});
 
