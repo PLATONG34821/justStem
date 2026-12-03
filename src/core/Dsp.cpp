@@ -1,6 +1,7 @@
 #include "Dsp.h"
 
 #include <signalsmith-linear/fft.h>
+#include <signalsmith-linear/linear.h>
 
 #include <algorithm>
 #include <cmath>
@@ -20,10 +21,10 @@ struct RealFft
         fft.fft (x, spec.data());
         mag[0] = std::abs (spec[0].real());
         mag[n / 2] = std::abs (spec[0].imag());
-        for (int k = 1; k < n / 2; ++k)
-            mag[k] = std::abs (spec[(size_t) k]);
+        linear (mag + 1, n / 2 - 1) = linear (spec.data() + 1).abs();
     }
 
+    signalsmith::linear::Linear linear;
     int n;
     signalsmith::linear::RealFFT<float> fft;
     std::vector<std::complex<float>> spec;
