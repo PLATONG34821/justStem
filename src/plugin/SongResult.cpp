@@ -24,11 +24,9 @@ void addInto (StereoAudio& sum, const StereoAudio& stem)
 {
     sum.left.resize (std::max (sum.size(), stem.size()), 0.0f);
     sum.right.resize (sum.left.size(), 0.0f);
-    for (std::size_t i = 0; i < stem.size(); ++i)
-    {
-        sum.left[i] += stem.left[i];
-        sum.right[i] += stem.right[i];
-    }
+    if (stem.size() == 0) return;
+    juce::FloatVectorOperations::add (sum.left.data(), stem.left.data(), stem.size());
+    juce::FloatVectorOperations::add (sum.right.data(), stem.right.data(), stem.size());
 }
 
 /** The left channel's bytes, then the right's, without copying the song (300 MB at 15 minutes). */
