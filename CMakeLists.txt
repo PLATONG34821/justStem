@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.28)
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Build architecture on Apple")
+    endif()
+endif()
+
 # Objective-C is only needed on Apple (JUCE's macOS sources). Enabling it elsewhere makes CMake probe
 # clang's Objective-C defaults, which fails with MSVC's bundled Clang ("CMAKE_OBJC_STANDARD_COMPUTED_DEFAULT
 # should be set for Clang").
@@ -105,9 +112,9 @@ if(APPLE)
 endif()
 
 juce_add_plugin(justStem
-    COMPANY_NAME "just"               # the family's name in DAWs, shared with justComp (IDs below unchanged)
+    COMPANY_NAME "just"               # the family's name in DAWs, shared across the just suite (IDs below unchanged)
     BUNDLE_ID "com.juststem.juststem"
-    PLUGIN_MANUFACTURER_CODE Cvtl
+    PLUGIN_MANUFACTURER_CODE Cvtl     # shared manufacturer code across the just family
     PLUGIN_CODE Ctst                  # predates the J<letter>NN scheme (CONVENTIONS.md); kept, or saved sessions lose the plug-in
     FORMATS ${JUSTSTEM_FORMATS}
     PRODUCT_NAME "justStem"
@@ -160,7 +167,7 @@ target_link_libraries(juststem_cli PRIVATE juce::juce_recommended_config_flags)
 juststem_copy_runtime(juststem_cli)
 
 # juststem_uitest: runs the real plug-in code without a DAW (screenshots, audio, save/reload).
-juce_add_console_app(juststem_uitest PRODUCT_NAME "juststem_uitest")
+juce_add_console_app(juststem_uitest PRODUCT_NAME "juststem_uitest" NEEDS_CURL TRUE)
 target_sources(juststem_uitest PRIVATE tools/uitest.cpp ${JUSTSTEM_IO_SOURCES} ${JUSTSTEM_PLUGIN_SOURCES})
 juststem_juce_settings(juststem_uitest PRIVATE juce::juce_audio_utils)
 target_compile_definitions(juststem_uitest PRIVATE

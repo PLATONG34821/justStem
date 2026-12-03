@@ -8,7 +8,9 @@
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <set>
 #include <stdexcept>
@@ -19,20 +21,35 @@ namespace juststem
 {
 namespace
 {
-/** <Music>/justStem/<title>, numbered if that folder already exists. */
-juce::File newSongFolder (const juce::String& title)
+/** <Music>/justStem/<title>, numbered atomically so concurrent splits never collide. */
+std::pair<juce::File, bool> newSongFolder (const juce::String& title)
 {
     const auto name = paths::folderNameFor (title);
-    auto dir = paths::stems().getChildFile (name);
-    for (int i = 2; dir.exists(); ++i)
-        dir = paths::stems().getChildFile (name + " (" + juce::String (i) + ")");
-    dir.createDirectory();
-    return dir;
+    const auto parent = paths::stems();
+    parent.createDirectory();
+    for (int i = 1; i <= 1000; ++i)
+    {
+        const auto dirName = i == 1 ? name : name + " (" + juce::String (i) + ")";
+        const auto dir = parent.getChildFile (dirName);
+        const auto s = dir.getFullPathName().toStdString();
+        std::error_code ec;
+        if (std::filesystem::create_directory (std::filesystem::path (std::u8string (s.begin(), s.end())), ec))
+            return { dir, true };
+    }
+    const auto fallback = parent.getChildFile (name + " (" + juce::Uuid().toString() + ")");
+    const bool created = fallback.createDirectory();
+    return { fallback, created };
 }
 
 double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
 
-/** Jobs whose owner has gone (SongJob::abandon), kept until their thread ends. Message thread.
+std::mutex& abandonedMutex()
+{
+    static auto* m = new std::mutex();
+    return *m;
+}
+
+/** Jobs whose owner has gone (SongJob::abandon), kept until their thread ends.
     Heap-allocated so process exit / DLL unload never runs ~SongJob() -> killThread() while an
     uninterruptible step (e.g. CoreML compilation) is still finishing. */
 std::vector<std::unique_ptr<SongJob>>& abandonedJobs()
@@ -68,11 +85,16 @@ void SongJob::abandon (std::unique_ptr<SongJob> job)
     if (job == nullptr) return;
     pinPluginBinary();
     job->cancel();
-    job->abandoned = true;
+    job->abandoned.store (true, std::memory_order_release);
+    const std::lock_guard<std::mutex> lock (abandonedMutex());
     abandonedJobs().push_back (std::move (job));
 }
 
-int SongJob::numAbandoned() { return (int) abandonedJobs().size(); }
+int SongJob::numAbandoned()
+{
+    const std::lock_guard<std::mutex> lock (abandonedMutex());
+    return (int) abandonedJobs().size();
+}
 
 SongJob::~SongJob()
 {
@@ -167,22 +189,26 @@ void SongJob::run()
     else if (error.isNotEmpty())
         addLog ("Error: " + error);
 
-    // Runs on the message thread after this thread has ended (or is about to). The job still exists:
-    // only `done` deletes it, or, once abandoned, this.
+    // Runs on the message thread after this thread has ended (or is about to).
     juce::MessageManager::callAsync (
         [this, done = onFinished, result, error]
         {
-            if (!abandoned)
+            bool handled = false;
+            if (!abandoned.load (std::memory_order_acquire) && done) handled = done (result, error);
+            if (!handled)
             {
-                done (result, error);
-                return;
-            }
-            auto& jobs = abandonedJobs();
-            const auto it = std::find_if (jobs.begin(), jobs.end(), [this] (const auto& j) { return j.get() == this; });
-            if (it != jobs.end())
-            {
-                const auto self = std::move (*it); // deleted at the end of this scope, its thread done
-                jobs.erase (it);
+                std::unique_ptr<SongJob> self;
+                {
+                    const std::lock_guard<std::mutex> lock (abandonedMutex());
+                    auto& jobs = abandonedJobs();
+                    const auto it =
+                        std::find_if (jobs.begin(), jobs.end(), [this] (const auto& j) { return j.get() == this; });
+                    if (it != jobs.end())
+                    {
+                        self = std::move (*it); // deleted outside mutex, its thread done
+                        jobs.erase (it);
+                    }
+                }
             }
         });
 }
@@ -193,12 +219,14 @@ SongResultPtr SongJob::process()
     {
         addLog ("Reloading the stems saved with this project: " + source);
         setStatus ("Loading saved stems", -1);
-        auto song = loadSong (juce::File (source));
+        auto song = loadSong (juce::File (source), &cancelled);
+        if (cancelled) throw std::runtime_error ("cancelled");
         addLog ("Loaded \"" + song->title + "\"");
         if (song->analysis.chords.segments.empty()) // saved before chord detection existed
         {
             setStatus ("Finding chords", -1);
             song->analysis.chords = detectSongChords ({}, song->stems, song->analysis.tempo.bpm, song->analysis.key);
+            if (cancelled) throw std::runtime_error ("cancelled");
             saveInfo (*song);
             addLog ("Found " + juce::String ((int) song->analysis.chords.segments.size()) +
                     " chord changes (saved for next time)");
@@ -371,7 +399,7 @@ SongResultPtr SongJob::process()
 
     setStatus ("Saving stems", -1);
     const auto saveStart = nowMs();
-    song->folder = newSongFolder (song->title);
+    std::tie (song->folder, createdFolder) = newSongFolder (song->title);
     try
     {
         saveSong (*song);
@@ -379,7 +407,7 @@ SongResultPtr SongJob::process()
     catch (...)
     {
         // Half a song (e.g. the disk filled up): without its info.json, Storage could neither list nor free it.
-        song->folder.deleteRecursively();
+        if (createdFolder) song->folder.deleteRecursively();
         throw;
     }
     juce::int64 bytes = 0;
@@ -423,31 +451,55 @@ void SongJob::makeMidi (const SongResult& song)
                         addLog ("Downloading the MIDI model from GitHub (saved for future runs)");
                     ensureModel (f, [this] (const juce::String& s, double fr) { setStatus (s, fr); }, cancelled);
                 }
+                juce::File coremlPkg;
 #if JUCE_MAC
-                // Optional, for the Neural Engine and GPU: without it MIDI runs on the CPU.
-                if (const auto package = midiModel.getSiblingFile (text::from (model::midiCoreMLFile));
-                    !package.isDirectory() && allowModelDownload)
+                // Optional, for the Neural Engine and GPU: check beside bundled model read-only first,
+                // otherwise store downloaded .mlpackage in paths::models() so signed plugin bundles stay intact.
+                coremlPkg = midiModel.getSiblingFile (text::from (model::midiCoreMLFile));
+                if (!coremlPkg.isDirectory())
                 {
-                    try
+                    const auto userPkg = paths::models().getChildFile (text::from (model::midiCoreMLFile));
+                    if (userPkg.isDirectory())
+                        coremlPkg = userPkg;
+                    else if (allowModelDownload)
                     {
-                        addLog ("Downloading the MIDI model for the Neural Engine (saved for future runs)");
-                        ensureModelFolder (
-                            package, [this] (const juce::String& s, double fr) { setStatus (s, fr); }, cancelled);
+                        try
+                        {
+                            addLog ("Downloading the MIDI model for the Neural Engine (saved for future runs)");
+                            coremlPkg = ensureModelFolder (
+                                userPkg, [this] (const juce::String& s, double fr) { setStatus (s, fr); }, cancelled);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            if (cancelled) throw std::runtime_error ("cancelled");
+                            addLog ("MIDI on the CPU: " + juce::String::fromUTF8 (e.what()));
+                            coremlPkg = juce::File();
+                        }
                     }
-                    catch (const std::exception& e)
+                    else
                     {
-                        if (cancelled) throw std::runtime_error ("cancelled");
-                        addLog ("MIDI on the CPU: " + juce::String::fromUTF8 (e.what()));
+                        coremlPkg = juce::File();
                     }
                 }
 #endif
                 modelReady = true;
+                (void) coremlPkg;
             }
             setStatus ("Making " + name + " MIDI", 0);
+            juce::File activeCoremlPkg;
+#if JUCE_MAC
+            activeCoremlPkg = midiModel.getSiblingFile (text::from (model::midiCoreMLFile));
+            if (!activeCoremlPkg.isDirectory())
+            {
+                const auto userPkg = paths::models().getChildFile (text::from (model::midiCoreMLFile));
+                activeCoremlPkg = userPkg.isDirectory() ? userPkg : juce::File();
+            }
+#endif
             auto notes = transcribe (
                 midiModel.getFullPathName().toStdString(), it->second,
                 [this, &name] (double f) { setStatus ("Making " + name + " MIDI", f); }, cancelled,
-                paths::coremlCache().getFullPathName().toStdString());
+                paths::coremlCache().getFullPathName().toStdString(),
+                activeCoremlPkg != juce::File() ? activeCoremlPkg.getFullPathName().toStdString() : std::string());
             if (!notes.fallbackReason.empty())
                 addLog ("MIDI fell back to the CPU: " + juce::String::fromUTF8 (notes.fallbackReason.c_str()));
             if (m.stem != Stem::Piano)

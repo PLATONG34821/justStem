@@ -27,4 +27,10 @@ juce::File ensureModelFolder (const juce::File& dest, const ProgressCallback&, c
 /** Extract a 64-hex SHA-256 digest for `fileName` from a checksum file (single-line or multi-line),
     or empty when missing or malformed (e.g. an HTTP error page). */
 juce::String findSha256InSums (const juce::String& sumsText, const juce::String& fileName);
+
+/** Extract `zipFile` safely into `destDir`, rejecting symlinks, path traversal, and oversized archives.
+    If `singleEntryName` is non-empty, only extracts that exact entry. */
+void extractZipSafe (const juce::File& zipFile, const juce::File& destDir,
+                     const juce::String& singleEntryName = {}, juce::int64 maxUncompressedBytes = 512LL * 1024 * 1024,
+                     int maxEntries = 2048);
 } // namespace juststem

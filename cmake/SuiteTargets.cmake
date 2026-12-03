@@ -1,3 +1,4 @@
+# Shared by the just plug-ins: edit justAudio/shared/cmake/SuiteTargets.cmake, then run python3 shared/sync.py.
 # Shared suite font resources and JUCE target configuration.
 function(juststem_add_fonts target)
     juce_add_binary_data(${target} SOURCES

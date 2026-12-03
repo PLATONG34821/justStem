@@ -39,7 +39,9 @@ builds are for non-commercial use.
 from __future__ import annotations
 
 import collections
+import os
 import sys
+import tempfile
 
 import numpy as np
 import onnx
@@ -198,17 +200,35 @@ def main() -> None:
     del model.graph.value_info[:]
     model = shape_inference.infer_shapes(model)
     onnx.checker.check_model(model)
-    onnx.save(model, dst)
-    diff = check(src, dst)
-    print(f"rewrites: max difference from the original on CPU: {diff:.2e}")
-    if diff > 1e-4:
-        raise SystemExit("rewritten model doesn't match the original")
+    dst_abs = os.path.abspath(dst)
+    dst_dir = os.path.dirname(dst_abs)
+    os.makedirs(dst_dir, exist_ok=True)
+    fp32_tmp = None
+    fp16_tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dst_dir, prefix=".tmp-fp32-", suffix=".onnx", delete=False) as f:
+            fp32_tmp = f.name
+        with tempfile.NamedTemporaryFile(dir=dst_dir, prefix=".tmp-fp16-", suffix=".onnx", delete=False) as f:
+            fp16_tmp = f.name
 
-    onnx.save(to_fp16_compute(model), dst)
-    snr = snr_db(src, dst)
-    print(f"fp16 maths: {snr:.1f} dB from the original on CPU")
-    if snr < 30:
-        raise SystemExit("fp16 model is too far from the original")
+        onnx.save(model, fp32_tmp)
+        diff = check(src, fp32_tmp)
+        print(f"rewrites: max difference from the original on CPU: {diff:.2e}")
+        if diff > 1e-4:
+            raise SystemExit("rewritten model doesn't match the original")
+
+        onnx.save(to_fp16_compute(model), fp16_tmp)
+        snr = snr_db(src, fp16_tmp)
+        print(f"fp16 maths: {snr:.1f} dB from the original on CPU")
+        if snr < 30:
+            raise SystemExit("fp16 model is too far from the original")
+
+        os.replace(fp16_tmp, dst_abs)
+        fp16_tmp = None
+    finally:
+        for p in (fp32_tmp, fp16_tmp):
+            if p and os.path.exists(p):
+                os.remove(p)
 
 
 if __name__ == "__main__":

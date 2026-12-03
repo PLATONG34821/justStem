@@ -2,6 +2,7 @@
 #include "ThemeCore.h"
 
 #include <BinaryData.h>
+#include <algorithm>
 
 namespace juststem::ui
 {
@@ -27,7 +28,8 @@ FontCacheOwner::~FontCacheOwner() = default;
 juce::Typeface::Ptr typeface (Weight w)
 {
     juce::SharedResourcePointer<FontCache> cache;
-    return cache->faces[(int) w];
+    const int idx = std::clamp ((int) w, 0, 3);
+    return cache->faces[idx];
 }
 
 juce::Font font (Weight w, float size, float tracking)

@@ -25,6 +25,9 @@ private:
     juce::File folder;
 };
 
+/** Normalized https:// YouTube URL if valid, or empty when invalid. */
+juce::String normalizeYouTubeLink (const juce::String& text);
+
 /** True for youtube.com, youtu.be and music.youtube.com links. */
 bool isYouTubeLink (const juce::String& text);
 

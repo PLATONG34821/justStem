@@ -8,9 +8,10 @@ namespace justtest
 inline void snapshot (juce::Component& c, const juce::File& f)
 {
     auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 2.0f);
+    f.getParentDirectory().createDirectory();
     f.deleteFile();
     juce::FileOutputStream out (f);
-    check (out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out),
+    check (img.isValid() && out.openedOk() && juce::PNGImageFormat().writeImageToStream (img, out),
            "Screenshot saved: " + f.getFullPathName());
 }
 inline void pumpMs (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
@@ -42,4 +43,4 @@ inline juce::Button* findButton (juce::Component& parent, const juce::String& na
 {
     return findChild<juce::Button> (parent, [&] (juce::Button& b) { return b.getName() == name; });
 }
-}
+} // namespace justtest

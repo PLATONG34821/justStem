@@ -2,242 +2,207 @@
 
 ## Building
 
-You need CMake ≥ 3.28, Ninja and a C++20 compiler: the Xcode command-line tools on macOS, Visual
-Studio 2022 (run from a "Developer" command prompt) on Windows, GCC or Clang on Linux plus JUCE's
-packages and libcurl for HTTPS (see `.github/workflows/build.yml`). JUCE, ONNX Runtime and FAAD2 are downloaded by CMake
-(pinned versions, checked against their SHA-256).
+### Prerequisites
 
-1. Build the model once (needs Python 3.12, as onnxruntime has no wheels for newer versions yet);
-   see the top of `scripts/prepare_demucs_onnx.py`. The model isn't in git (`models/` is ignored),
-   so every clone needs this step. `fetch_model.sh` downloads it from a pinned commit and checks its
-   SHA-256, and `requirements.txt` pins the packages, so every build makes the same model:
-   ```sh
-   python3.12 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
-   scripts/fetch_model.sh fast
-   .venv/bin/python scripts/prepare_demucs_onnx.py htdemucs_6s_fp16weights.onnx models/htdemucs_6s_opt.onnx
-   ```
-   Optional, for HQ mode (BS-RoFormer 6-stem): build `models/bs_roformer_sw_6stem_opt.onnx` and pass
-   `-DJUSTSTEM_BUNDLE_MODELS=ALL` to bundle it inside the plug-in (by default `JUSTSTEM_BUNDLE_MODELS=FAST`
-   bundles only the fast model, and the plug-in downloads the HQ model on first HQ use; `OFF` bundles
-   neither). See the top of `scripts/prepare_roformer_onnx.py`. The weights have no stated licence
-   (justStem treats them as CC-BY-NC-SA-4.0); see [Third-party licences](#third-party-licences)
-   before distributing a build that includes them.
-   ```sh
-   scripts/fetch_model.sh hq
-   .venv/bin/python scripts/prepare_roformer_onnx.py bs_roformer_sw_6stem_fp16.onnx models/bs_roformer_sw_6stem_opt.onnx
-   ```
-   The MIDI model (Transkun) is used as published: `scripts/fetch_model.sh midi` downloads it,
-   pinned and checked by SHA-256, and on macOS its Core ML conversion too (optional: for
-   `midi-selftest` and to bundle it with `JUSTSTEM_BUNDLE_MODELS=ALL`; the plug-in downloads it the
-   first time MIDI is on):
-   ```sh
-   scripts/fetch_model.sh midi
-   ```
-2. Build:
-   ```sh
-   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-   cmake --build build
-   ```
-   The plug-ins are in `build/justStem_artefacts/Release/`, and are also installed for you:
-   - **macOS:** VST3 and AU in `~/Library/Audio/Plug-Ins/`. Local builds are ad-hoc signed, so
-     they run on the machine that built them.
-   - **Linux:** VST3 in `~/.vst3/`.
-   - **Windows:** copy `justStem.vst3` to `C:\Program Files\Common Files\VST3\` (needs admin rights).
+- **All OSes:** CMake ≥ 3.28, Ninja, a C++20 compiler, and Python 3.12 (for preparing ONNX models;
+  `onnxruntime` wheels target 3.12).
+- **macOS:** Xcode command-line tools (Apple Silicon `arm64`, macOS 12+ deployment target).
+- **Windows:** Visual Studio 2022 (run commands from a Developer Command Prompt, x64).
+- **Linux:** GCC or Clang, `libcurl4-openssl-dev`, and JUCE's system packages (see the apt list in
+  [`.github/workflows/build.yml`](../.github/workflows/build.yml)).
 
-Every push is built and tested on macOS, Windows and Linux by GitHub Actions
-(`.github/workflows/build.yml`); the built plug-ins can be downloaded from each run.
+CMake downloads and SHA-256-verifies JUCE (`8.0.15`), ONNX Runtime (`1.32.0` on macOS/Linux,
+`Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FAAD2
+(`2.11.4`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
+
+### 1. Prepare the models
+
+`models/` is git-ignored, so every fresh clone must fetch and prepare the standard model before
+building (unless configuring with `-DJUSTSTEM_BUNDLE_MODELS=OFF`):
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/pip install -r scripts/requirements.txt
+scripts/fetch_model.sh fast
+.venv/bin/python scripts/prepare_demucs_onnx.py htdemucs_6s_fp16weights.onnx models/htdemucs_6s_opt.onnx
+```
+
+Optional models (needed for `midi-selftest`, `--hq` tests, or `-DJUSTSTEM_BUNDLE_MODELS=ALL`):
+
+```sh
+# HQ mode (BS-RoFormer 6-stem; weights treated as CC-BY-NC-SA-4.0 — see Third-party licences)
+scripts/fetch_model.sh hq
+.venv/bin/python scripts/prepare_roformer_onnx.py bs_roformer_sw_6stem_fp16.onnx models/bs_roformer_sw_6stem_opt.onnx
+
+# MIDI (Transkun ONNX + frontend, plus Core ML package on macOS)
+scripts/fetch_model.sh midi
+```
+
+`scripts/fetch_model.sh` downloads from pinned commits and checks SHA-256 digests. To regenerate the
+macOS MIDI Core ML archive from PyTorch (`transkun==2.0.1`, `torch==2.15.0`, `coremltools==9.0`),
+see [`scripts/prepare_transkun_coreml.py`](../scripts/prepare_transkun_coreml.py).
+
+### 2. Configure and build
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Useful CMake options:
+
+- `-DJUSTSTEM_BUNDLE_MODELS=FAST|ALL|OFF` (default `FAST`): `FAST` bundles `htdemucs_6s_opt.onnx`
+  and downloads HQ/MIDI on first use; `ALL` also bundles the HQ and MIDI models when present; `OFF`
+  bundles none.
+- `-DJUSTSTEM_INSTALL_PLUGINS=OFF` (default `ON`): leave built bundles in `build/` instead of
+  copying them to your user plug-in folders.
+
+Build outputs live in `build/justStem_artefacts/Release/`. When `JUSTSTEM_INSTALL_PLUGINS=ON`:
+
+- **macOS:** VST3 and AU install to `~/Library/Audio/Plug-Ins/` (ad-hoc signed for local use).
+- **Linux:** VST3 installs to `~/.vst3/`.
+- **Windows:** Copy `build/justStem_artefacts/Release/VST3/justStem.vst3` to
+  `C:\Program Files\Common Files\VST3\` (requires administrator rights).
 
 ## Testing
 
+Set `JUSTSTEM_DATA_DIR` to an absolute folder so test runs keep songs, models, caches, and
+update-check state out of your Music and app data folders (it also disables update checks):
+
 ```sh
+export JUSTSTEM_DATA_DIR=/tmp/juststem-test
+
 build/juststem_cli_artefacts/Release/juststem_cli analyze-selftest
-build/juststem_cli_artefacts/Release/juststem_cli selftest models/htdemucs_6s_opt.onnx
+build/juststem_cli_artefacts/Release/juststem_cli selftest models/htdemucs_6s_opt.onnx 12
 build/juststem_cli_artefacts/Release/juststem_cli midi-selftest models
-build/juststem_uitest_artefacts/Release/juststem_uitest models/htdemucs_6s_opt.onnx --synth /tmp/uitest   # or pass a song path; add --hq for the HQ model
-auval -v aufx Ctst Cvtl
-pluginval --strictness-level 10 --validate-in-process --validate ~/Library/Audio/Plug-Ins/VST3/justStem.vst3
+build/juststem_uitest_artefacts/Release/juststem_uitest --offline-checks
+build/juststem_uitest_artefacts/Release/juststem_uitest models/htdemucs_6s_opt.onnx --synth /tmp/juststem-uitest
+build/juststem_host_test_artefacts/Release/juststem_host_test --vst3 build/justStem_artefacts/Release/VST3/justStem.vst3
+pluginval --strictness-level 10 --validate-in-process --validate build/justStem_artefacts/Release/VST3/justStem.vst3
+auval -v aufx Ctst Cvtl   # macOS only
 ```
 
-- `analyze-selftest`: the resampler against exact sine waves and an aliasing test, loudness
-  against the EBU reference signals, key detection in all 24 keys, tempo from 72 to 174 BPM,
-  beats, bar lines and chords (7ths, sus, dim, slash chords) in a synthetic band recording in 4
-  keys, the tempo of that band with its drums muted, and pitch shifting (pitch within 5 cents, no
-  timing offset, same level).
-- `selftest`: separates a synthetic track and scores each stem against the original parts.
-- `midi-selftest`: the Transkun decoder on hand-made model output, Transkun on synthetic notes (right pitch, within 60 ms), and MIDI files read back and transposed.
-- `juststem_uitest`: runs the real plug-in code without a DAW. It renders every screen to PNGs
-  (the README screenshots come from it), splits a song, and checks:
-  - the preview audio, including a host block larger than prepared and preparing again while
-    transposed, and the transposed preview (in time with the original);
-  - the UI: New song and Paste, the Storage panel, the chord view and its scrolling, and a stem
-    dropped back on the window (not split again);
-  - saving: Save all (copies), transposed stems (and Cancel), saving / reloading the plug-in state
-    and refreshing an open window when it's restored;
-  - the awkward cases: an error naming a file in Thai, closing the plug-in mid-job, a stem edited
-    outside justStem, a damaged `info.json`.
+On headless Linux, wrap GUI tests (`juststem_uitest`, `juststem_host_test`, `pluginval`) with
+`xvfb-run -a` (and start `openbox` before `juststem_uitest`, as in `.github/workflows/build.yml`).
+Add `--hq` to `juststem_uitest` (or pass a real audio file instead of `--synth`) to test HQ mode.
 
-Set `JUSTSTEM_DATA_DIR` to an absolute folder to keep a run's songs and caches there instead of
-in your Music folder and app data (useful for tests and screenshots).
+| Target | What it checks |
+|---|---|
+| `juststem_cli analyze-selftest` | Resampler accuracy/aliasing, EBU R128 loudness, 24-key detection, tempo (72–174 BPM), beats/bars/chords on a synthetic band (with/without drums), and pitch shifting |
+| `juststem_cli selftest` | Separates a synthetic track with the ONNX model and scores each stem (SI-SDR) |
+| `juststem_cli midi-selftest` | Transkun semi-CRF decoder, synthetic note transcription (CPU + Core ML on macOS), and MIDI write/read/transpose roundtrips |
+| `juststem_uitest --offline-checks` | Model-free regression checks (`info.json` sanitization, `StemPlayer` edge cases, `SongJob::abandon`, state confinement) |
+| `juststem_uitest --synth` | Full plug-in UI and audio without a DAW: screenshots, separation, preview audio/transpose, Save all, state save/reload, Thai paths, mid-job close, damaged `info.json` |
+| `juststem_host_test --vst3` | JUCE real plug-in host checks: loading, parameter/latency stability, session recall, malformed state, editor open/close |
+| `pluginval` | Tracktion `pluginval` at strictness level 10 across macOS, Windows, and Linux |
+| `auval` | Apple Audio Unit validation (`aufx Ctst Cvtl`) on macOS |
 
-`juststem_cli` can also `separate`, `analyze` or `import` real songs, print the `chords` of a
-song folder the plug-in saved, or make its `midi` (timing each model); see the top of `tools/cli.cpp` (the self-tests are in
-`tools/selftest.cpp`). Paths can be relative and contain
-any characters (they're read as UTF-8).
+`juststem_cli` also supports `separate`, `analyze`, `chords`, `midi`, and `import` for testing real
+songs or YouTube links from the terminal (see the usage header in [`tools/cli.cpp`](../tools/cli.cpp)).
 
 ## Code layout
 
-```
-src/core/      Separation and analysis. Plain C++ + ONNX Runtime, no JUCE.
-  Audio.h        shared types: StereoAudio, Stem (and its file name), sample rate
-  Pitch.h        note names and pitch classes
-  Separator.*    runs the model (HT-Demucs, or BS-RoFormer in HQ mode) in crossfaded chunks
-                 (CoreML / DirectML / CPU); each model's settings are in its ModelSpec
-  Analysis.*     key, tempo, loudness (EBU R128), and analyzeSong: the whole song from its stems
-  Chords.*       beat tracking, bar lines and chord recognition
-  Dsp.*          shared spectral peaks and onset envelope
-  PitchShift.*   real-time and offline pitch shifting (Signalsmith Stretch)
-  Transcriber.*  MIDI from the stems (Transkun)
-  Resampler.*    sample-rate conversion to 44.1 kHz (polyphase, exact timing)
-src/io/        Files and the outside world (JUCE).
-  AudioFiles.*   decode audio files to 44.1 kHz stereo (gapless); write WAV, FLAC and MIDI
-  M4aDecoder.*   M4A / MP4 reader (classic and fragmented) + FAAD2 AAC decoding
-  YouTube.*      download a video's audio with yt-dlp
-  ToolInstaller.* download and verify yt-dlp, Deno, the HQ AI model and the MIDI model
-  AppPaths.h     where files are stored (on top of SupportPaths.h)
-  SupportPaths.h the support folder and JUSTSTEM_DATA_DIR, shared with the other just plug-ins
-src/plugin/    The plug-in.
-  PluginProcessor.*  audio pass-through + stem preview, runs song jobs, saves state
-  PluginEditor.*     the window
-  SongJob.*          background work: import -> split -> analyse -> save -> MIDI, and its log
-  SongResult.*       a split song; saves and reloads it
-  StemPlayer.*       real-time stem preview (lock-free on the audio thread)
-  Text.h             text helpers: BPM, m:ss, stem names
-  ui/                theme (Inter font, colours, icons, buttons), widgets (key gauge, stem rows,
-                     segmented tabs), the song title, the player bar, the chord view, the Storage
-                     panel and Save all (SaveStems)
-tools/         Developer tools, not shipped (see Testing).
-scripts/       Builds the model file, and fetches the others.
-resources/     Embedded fonts, and the font and icon licences.
-docs/          This file and the README screenshots.
-cmake/         ONNX Runtime download (per OS), packaging.
-.github/       CI: build + test on macOS, Windows and Linux.
-```
+| Path | Purpose |
+|---|---|
+| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Loudness.h`, `Dsp.*`, `Resampler.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.mm`). Plain C++ + ONNX Runtime, no JUCE. |
+| `src/io/` | Audio file I/O and downloads using JUCE (`AudioFiles.*`, `M4aDecoder.*`, `YouTube.*`, `ToolInstaller.*`, `Storage.*`, `UpdateCheck.*`, `AppPaths.h`, `SupportPaths.h`). |
+| `src/plugin/` | AudioProcessor, editor, background jobs, stem player, and UI (`PluginProcessor.*`, `PluginEditor.*`, `SongJob.*`, `SongResult.*`, `StemPlayer.*`, `Text.h`, `ui/*`). |
+| `tools/` | Developer executables, not shipped (`cli.cpp`, `selftest.cpp`, `uitest.cpp`, `host_test.cpp`, `Check.h`, `UiTest.h`). |
+| `scripts/` | Model fetching and ONNX / Core ML preparation (`fetch_model.sh`, `prepare_demucs_onnx.py`, `prepare_roformer_onnx.py`, `prepare_transkun_coreml.py`, `requirements.txt`). |
+| `resources/` | Embedded Inter fonts (`fonts/*.ttf`) and font/icon licences (`fonts/OFL-LICENSE.txt`, `icons/PHOSPHOR-LICENSE.txt`). |
+| `docs/` | This guide and the README screenshots (`docs/screenshots/*.png`). |
+| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `Packaging.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
+| `.github/` | CI workflows for building, testing, signing/notarizing, packaging, and `justAudio` sync (`build.yml`, `notify-justaudio.yml`). |
 
 ## Where files go
 
-| What | Where |
-|---|---|
-| Stems for each song (8 FLACs + `info.json`; older songs have WAVs), and its MIDI when MIDI is on (`vocals.mid`, `bass.mid`, `guitar.mid`, `piano.mid`, `other.mid`) | `<your Music folder>/justStem/<song title>/` |
-| Downloaded HQ AI model and MIDI model (shared across VST3, AU, and Standalone) | `<app data>/justStem/models/` |
-| yt-dlp and Deno (downloaded on the first YouTube link) | `<app data>/justStem/bin/` |
-| CoreML's compiled model (macOS; makes later loads fast) | `<app data>/justStem/coreml-cache/` |
-| YouTube audio while it's being decoded (a folder per download, deleted after) | `<app data>/justStem/downloads/` |
+| What | macOS | Windows | Linux |
+|---|---|---|---|
+| Songs & stems (8 FLACs + `info.json` + optional `.mid`) | `~/Music/justStem/<song title>/` | `%USERPROFILE%\Music\justStem\<song title>\` | `~/Music/justStem/<song title>/` |
+| Downloaded HQ & MIDI models | `~/Library/Application Support/justStem/models/` | `%APPDATA%\justStem\models\` | `~/.config/justStem/models/` |
+| `yt-dlp` and `Deno` helpers | `~/Library/Application Support/justStem/bin/` | `%APPDATA%\justStem\bin\` | `~/.config/justStem/bin/` |
+| Core ML compiled model cache | `~/Library/Application Support/justStem/coreml-cache/` | — | — |
+| Temporary YouTube downloads (deleted after decode) | `~/Library/Application Support/justStem/downloads/` | `%APPDATA%\justStem\downloads\` | `~/.config/justStem/downloads/` |
+| Update-check cache (`update-check.json`, `update-dismissed.txt`) | `~/Library/Application Support/justStem/` | `%APPDATA%\justStem\` | `~/.config/justStem/` |
 
-`<app data>` is `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and `~/.config`
-on Linux. A DAW project only stores the song folder's path and the mute / solo / volume /
-transpose settings. Uninstalling the plug-in doesn't remove any of this; the Storage panel does.
+- **Environment overrides:** Setting `JUSTSTEM_DATA_DIR` to an absolute path redirects songs to
+  `<dir>/Music/justStem/` and all support folders/caches to `<dir>/support/`, and turns off update
+  checks. `JUSTSTEM_NO_UPDATE_CHECK=1` disables only the daily GitHub update check.
+- **DAW session state:** Each DAW project stores `stateVersion` (`kStateVersion = 1`), the active
+  song folder path, `followHost`, `transpose`, `hq`, `midi`, and per-stem `volume`, `mute`, and
+  `solo`.
+- **Uninstalling:** Removing the plug-in or `.app` leaves saved songs, downloaded models, tools,
+  and caches on disk; use the **Storage** panel inside justStem to delete them.
 
-## Audio formats
+## Under the hood
 
-WAV, AIFF, FLAC, Ogg Vorbis, MP3 and M4A (AAC-LC and HE-AAC, including YouTube's fragmented
-files). The same decoders are used on every OS: JUCE's readers, plus our own MP4 reader with FAAD2
-for AAC. Decoding is gapless: the encoder delay and padding recorded in the file (iTunes
-`iTunSMPB`, MP4 edit lists, LAME / ffmpeg MP3 tags) are removed, so the stems line up
-sample-exactly with the original file in a DAW.
+`Separator` runs 6-stem ONNX models in crossfaded chunks using Core ML on macOS, DirectML on
+Windows, or CPU (Linux and GPU fallback). `ToolInstaller` verifies pinned SHA-256 digests (or
+release `SHA256SUMS`) for downloaded models, `yt-dlp`, and `Deno` over HTTPS before installing them.
 
-Songs can be up to 15 minutes (`maxSongSeconds`). Longer files are refused before they're decoded,
-and longer YouTube videos (and live streams) before they're downloaded.
+### Audio formats
 
-Stems are saved as 24-bit FLAC (and exported as 24-bit WAV), which can't go over full scale. Loud
-songs decoded from AAC or MP3 often do, so when a stem, the instrumental or the full mix would, all
-the stems are lowered together, just enough (`fitUnderFullScale`; the log says by how much).
+justStem decodes WAV, AIFF, FLAC, Ogg Vorbis, MP3, and M4A (AAC-LC and HE-AAC, including
+YouTube's fragmented MP4 streams) via JUCE readers and an in-house MP4 reader + FAAD2 decoder.
+Encoder delay and padding (`iTunSMPB`, MP4 edit lists, LAME/FFmpeg MP3 tags) are trimmed for
+gapless, sample-aligned stems at 44.1 kHz.
 
-## How chords are found
+Songs are capped at 15 minutes (`maxSongSeconds`); longer files and YouTube videos/live streams are
+rejected before decoding or downloading. Because 24-bit FLAC stems and 24-bit WAV exports cannot
+exceed full scale, `fitUnderFullScale` lowers all stems together by the same gain whenever any
+stem, the instrumental, or the full mix would clip above −0.1 dBFS.
 
-The chords come from the separated stems: guitar + piano + other for the harmony, the bass stem
-for the bass note, and the drums for the beats. Vocals are left out (they carry the melody). In a
-song without drums (a near-silent drums stem), the tempo and the beats come from the harmony and
-the bass instead.
+### How chords are found
 
-1. **Beats**: a dynamic-programming beat tracker follows the detected tempo through the drums.
-2. **Per beat**: the strength of each of the 12 notes (chroma) in the chord instruments, and the
-   lowest strong note in the bass.
-3. **Matching**: major, minor, 7, maj7, m7, sus2, sus4 and dim on every root, in root position or
-   with another chord tone in the bass (slash chords only when the bass clearly says so).
-4. **Smoothing**: Viterbi decoding makes chords hold rather than flicker and leans towards chords
-   in the song's key. A first pass finds which beat of four the chords change on (the bar line),
-   and the second pass prefers changes there.
+Chords are analysed from the separated stems (`guitar + piano + other` for harmony, `bass` for the
+bass note, `drums` for beats—or harmony + bass when drums are nearly silent; vocals are excluded):
 
-4/4 is assumed. Expect most chords right on pop and rock; dense or jazzy harmony is harder.
+1. **Beats:** A dynamic-programming beat tracker follows the detected tempo.
+2. **Per-beat features:** Computes 12-bin chroma energy from the harmony stems and the lowest strong
+   note in the bass stem.
+3. **Chord matching:** Scores major, minor, `7`, `maj7`, `m7`, `sus2`, `sus4`, and `dim` on all 12
+   roots, including slash chords when the bass clearly differs from the root.
+4. **Viterbi smoothing:** Prefers holding chords and staying in key; a first pass finds the 4/4 bar
+   line (`firstDownbeat`) and a second pass favours chord changes on downbeats.
 
-## How MIDI is made
+### How MIDI is made
 
-With **MIDI** on (beside HQ; off by default, saved with the DAW project), after the stems are saved
-each pitched stem that's in the song (louder than -45 dB RMS) becomes a MIDI file next to it, written
-at the song's tempo so the notes sit on the beats in a DAW set to it. All of them (vocals, bass,
-guitar, piano, other; `midiStems` in `Transcriber.h`) are made by
-[Transkun](https://github.com/Yujia-Yan/Transkun) (14M parameters, 59 MB, downloaded from the
-`models-midi` release the first time MIDI is on): notes with velocity, plus the sustain and soft
-pedals, kept for the piano only. Transkun was trained on piano, so the other stems come out as
-piano-style notes.
+When **MIDI** is enabled, each pitched stem (`vocals`, `bass`, `guitar`, `piano`, `other` in
+`midiStems`) louder than −45 dB RMS is transcribed by
+[Transkun](https://github.com/Yujia-Yan/Transkun) (14M parameters, 59 MB) in 16 s segments at 8 s
+hops and saved at the song's tempo with note velocities (plus sustain/soft pedals on `piano.mid`).
+Transkun runs via DirectML on Windows, a mixed-precision Core ML conversion
+(`transkun_piano.mlpackage`, keeping scorer, GELU, convolutions, and norms in fp32) on macOS, or CPU
+fallback. If MIDI fails on a stem, the split still succeeds and logs the fallback or error.
 
-It runs on the GPU when it can, falling back to the CPU (the log names which): DirectML on Windows;
-on macOS, Core ML runs its own conversion of the network (`transkun_piano.mlpackage`, made by
-`scripts/prepare_transkun_coreml.py` and downloaded with the rest), because ONNX Runtime's CoreML
-provider runs Transkun barely faster than the CPU. It is mixed precision: the Neural Engine's fp16
-alone overflows the scores and adds notes, so the scorer, GELU, convolutions and norms stay fp32.
-For a 4-minute song on an M4: about 14 s per stem, against about 40 s on the CPU, with 99-100% of
-the CPU's notes (within 10 ms). The decoding follows the Python original
-step by step (`ModelTransformer.transcribe`); its features and decoder match the reference fixtures
-of its [ONNX export](https://huggingface.co/TuesdayCrowd/transkun-onnx). A stem whose MIDI fails is
-logged and left without it: the split still succeeds. A song split while MIDI was off gets its MIDI
-the next time it's split with MIDI on (the saved stems are reused). Save all copies the MIDI files,
-moved by the Transpose amount.
+### Transpose
 
-## Transpose
-
-The preview is pitch-shifted live; the shifter delays its output a little, so playback reads that
-far ahead and stays in time with the DAW. With Transpose on, Save all writes a pitch-shifted set of
-stems + instrumental + full mix to a new folder, three stems at a time (about 4 s for a 5-minute song on an M4).
+Live stem preview uses Signalsmith Stretch (`PitchShifter`) and reads ahead by the shifter's
+latency so playback stays aligned with the DAW transport. With non-zero **Transpose**, **Save all**
+runs offline `pitchShift` across stems (three at a time) into a new folder as 24-bit WAVs and
+writes transposed `.mid` files.
 
 ## Third-party licences
 
 - [JUCE](https://juce.com): AGPL-3.0 / commercial
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): MIT
-- [Inter](https://rsms.me/inter/) font (UI typeface, embedded): SIL Open Font License 1.1, see `resources/fonts/OFL-LICENSE.txt`
-- [Phosphor Icons](https://phosphoricons.com) (UI icons, path data in `src/plugin/ui/Theme.cpp`): MIT, see `resources/icons/PHOSPHOR-LICENSE.txt`
-- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) and
-  [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) (pitch shifting): MIT
-- [FAAD2](https://github.com/knik0/faad2) (AAC decoder): GPL-2.0-or-later, used under GPL-3.0 with the AGPL
-- [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft's proprietary,
-  redistributable `DirectML.dll` (Microsoft Software License Terms). Check that bundling it suits
-  how you distribute justStem.
-- [HT-Demucs](https://github.com/facebookresearch/demucs) (Meta): MIT. ONNX export by
-  [StemSplitio](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) (MIT)
-- BS-RoFormer SW 6-stem (HQ mode; downloaded on demand, or bundled with `JUSTSTEM_BUNDLE_MODELS=ALL`): ONNX export by
-  [elicwhite](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx) (MIT code) of weights
-  that were rehosted as `jarredou/BS-ROFO-SW-Fixed`. **No licence has ever been stated for the
-  weights.** That repo (created 16 Aug 2025, marked `license: unknown`) was deleted between
-  Feb and Jul 2026; its archived
-  [model card](https://web.archive.org/web/20250902051524/https://huggingface.co/jarredou/BS-ROFO-SW-Fixed)
-  and [discussion](https://web.archive.org/web/20260125081636/https://huggingface.co/jarredou/BS-ROFO-SW-Fixed/discussions/1)
-  say it was an edited checkpoint first shared on Discord, with no information on who trained it
-  or on what. Mirrors such as `enerjazzer/BS-ROFO-SW-Fixed` are also `license: unknown`.
-  justStem treats the weights as CC-BY-NC-SA-4.0 (non-commercial, share-alike) as its own
-  cautious choice, not an inherited licence. Releases from 0.0.2 to 0.0.6 bundled them; newer
-  releases download the HQ model on demand when HQ mode is used, so HQ mode is for non-commercial use.
-- [Transkun](https://github.com/Yujia-Yan/Transkun) (Yujia Yan; MIDI, downloaded on demand, or
-  bundled with `JUSTSTEM_BUNDLE_MODELS=ALL`): MIT, the licence of its repository and of the pip
-  package that ships the weights. ONNX export by
-  [TuesdayCrowd](https://huggingface.co/TuesdayCrowd/transkun-onnx) (MIT). The weights were trained
-  on the MAESTRO dataset, which is CC-BY-NC-SA-4.0; whether that limits the weights is unsettled.
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and [Deno](https://deno.com) (MIT),
-  downloaded at runtime, not bundled
+- [Inter](https://rsms.me/inter/) font (embedded UI typeface): SIL Open Font License 1.1 — [`resources/fonts/OFL-LICENSE.txt`](../resources/fonts/OFL-LICENSE.txt)
+- [Phosphor Icons](https://phosphoricons.com) (UI icons in `src/plugin/ui/ThemeCore.cpp` and `Theme.cpp`): MIT — [`resources/icons/PHOSPHOR-LICENSE.txt`](../resources/icons/PHOSPHOR-LICENSE.txt)
+- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear): MIT
+- [FAAD2](https://github.com/knik0/faad2): GPL-2.0-or-later (used under GPL-3.0 with AGPL-3.0)
+- [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft Software License Terms (`DirectML.dll`)
+- [HT-Demucs](https://github.com/facebookresearch/demucs) / [StemSplitio ONNX export](https://huggingface.co/StemSplitio/htdemucs-6s-onnx): MIT
+- BS-RoFormer SW 6-stem ([elicwhite ONNX export](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx), MIT code): weights have no stated licence (originally rehosted as `jarredou/BS-ROFO-SW-Fixed`, `license: unknown`, now deleted); justStem treats the weights as CC-BY-NC-SA-4.0 (non-commercial use only).
+- [Transkun](https://github.com/Yujia-Yan/Transkun) & [TuesdayCrowd ONNX export](https://huggingface.co/TuesdayCrowd/transkun-onnx): MIT (weights trained on the non-commercial MAESTRO dataset, CC-BY-NC-SA-4.0)
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and [Deno](https://deno.com) (MIT): downloaded on demand at runtime, not bundled.
 
 ## Shared files
 
-Some files are the same in every just plug-in and come from the [justAudio](https://github.com/PLATONG34821/justAudio)
-repository's `shared/` folder (each starts with a comment saying so): the update check, `SupportPaths.h`,
-`tools/Check.h`, `.editorconfig`, `.clang-format` and the justAudio notify workflow, among others. Change them
-there and run `python3 shared/sync.py`, so the plug-ins stay alike. The suite's naming, plug-in codes and
-saved-state rules are in justAudio's `CONVENTIONS.md`.
+Common suite files (such as `UpdateCheck.*`, `SupportPaths.h`, `tools/Check.h`, `tools/UiTest.h`,
+`tools/host_test.cpp`, `cmake/SuiteSetup.cmake`, `cmake/SuiteTargets.cmake`, `.editorconfig`,
+`.clang-format`, and `.github/workflows/notify-justaudio.yml`) come from
+[`justAudio/shared/`](https://github.com/PLATONG34821/justAudio/tree/main/shared). Edit the
+canonical copy there, run `python3 shared/sync.py` from `justAudio`, and verify with
+`python3 shared/sync.py --check` before committing. See
+[`justAudio/CONVENTIONS.md`](https://github.com/PLATONG34821/justAudio/blob/main/CONVENTIONS.md) for
+naming, plug-in IDs, and saved-state rules.

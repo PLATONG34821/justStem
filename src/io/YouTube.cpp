@@ -2,6 +2,8 @@
 #include "AudioFiles.h"
 #include "ToolInstaller.h"
 
+#include <algorithm>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -25,27 +27,47 @@ void DownloadedAudio::deleteFolder()
     if (folder.isAChildOf (paths::downloads())) folder.deleteRecursively();
 }
 
-bool isYouTubeLink (const juce::String& text)
+juce::String normalizeYouTubeLink (const juce::String& text)
 {
     auto t = text.trim();
-    if (!t.contains ("://")) t = "https://" + t;
-    if (!t.startsWithIgnoreCase ("https://") && !t.startsWithIgnoreCase ("http://")) return false;
-    const auto afterScheme = t.fromFirstOccurrenceOf ("://", false, false);
+    if (t.isEmpty() || t.length() > 2048) return {};
+
+    // Reject control chars, spaces, quotes, backslashes, and shell/argument delimiters across the entire URL
+    // (on Windows, JUCE ChildProcess does not escape tab or backslash-quote).
+    for (int i = 0; i < t.length(); ++i)
+    {
+        const auto ch = t[i];
+        if (ch <= 0x20 || ch == 0x7f || ch == '"' || ch == '\\' || ch == '<' || ch == '>' || ch == '{' ||
+            ch == '}' || ch == '|' || ch == '^' || ch == '`')
+            return {};
+    }
+
+    if (!t.contains ("://"))
+        t = "https://" + t;
+    else if (t.startsWithIgnoreCase ("http://"))
+        t = "https://" + t.substring (7);
+    else if (!t.startsWithIgnoreCase ("https://"))
+        return {};
+    else
+        t = "https://" + t.substring (8);
+
+    const auto afterScheme = t.substring (8);
     const int end = afterScheme.indexOfAnyOf ("/?#");
     const auto authority = end >= 0 ? afterScheme.substring (0, end) : afterScheme;
-    if (authority.isEmpty() || authority.containsAnyOf ("@ \t\r\n")) return false;
-    if (authority.containsChar (':'))
-    {
-        const auto port = authority.fromFirstOccurrenceOf (":", false, false);
-        if (port.isEmpty() || !port.containsOnly ("0123456789")) return false;
-    }
-    auto host = authority.upToFirstOccurrenceOf (":", false, false).toLowerCase();
-    if (host.startsWith ("www.")) host = host.substring (4);
-    // Plain DNS names only: a backslash or other odd character can be parsed as a different host downstream.
-    if (!host.containsOnly ("abcdefghijklmnopqrstuvwxyz0123456789.-") || host.startsWith (".") || host.contains (".."))
-        return false;
-    return host == "youtube.com" || host == "youtu.be" || host.endsWith (".youtube.com");
+    if (authority.isEmpty() || authority.containsAnyOf ("@:")) return {};
+
+    const auto host = authority.toLowerCase();
+    const bool allowedHost = (host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" ||
+                              host == "music.youtube.com" || host == "youtu.be");
+    if (!allowedHost) return {};
+
+    const auto pathAndQuery = end >= 0 ? afterScheme.substring (end) : juce::String();
+    if (pathAndQuery.isEmpty() || pathAndQuery == "/" || pathAndQuery.startsWithIgnoreCase ("/redirect"))
+        return {};
+    return t;
 }
+
+bool isYouTubeLink (const juce::String& text) { return normalizeYouTubeLink (text).isNotEmpty(); }
 
 void readUtf8Lines (std::string& pending, const char* data, int bytes, bool eof,
                     const std::function<void (const juce::String&)>& onLine)
@@ -70,7 +92,8 @@ void readUtf8Lines (std::string& pending, const char* data, int bytes, bool eof,
 DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCallback& progress,
                                       const std::atomic<bool>& cancel)
 {
-    if (!isYouTubeLink (link)) throw std::runtime_error ("That doesn't look like a YouTube link");
+    const auto normalized = normalizeYouTubeLink (link);
+    if (normalized.isEmpty()) throw std::runtime_error ("That doesn't look like a YouTube link");
 
     const auto ytdlp = ensureYtDlp (progress, cancel);
     const auto deno = ensureDeno (progress, cancel);
@@ -78,47 +101,72 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
     // A folder of its own, so plug-ins downloading at the same time don't meet, and a cancelled or
     // failed download (yt-dlp's .part files) goes with `result`.
     const auto folder = paths::downloads().getChildFile (juce::Uuid().toString());
-    folder.createDirectory();
+    if (!folder.createDirectory()) throw std::runtime_error ("Couldn't create download folder");
     DownloadedAudio result (folder);
 
-    // No shell is involved, so nothing in `link` can run as a command. yt-dlp prints the title
-    // before downloading, progress lines while downloading, and the final file path at the end.
-    const juce::StringArray args{
-        ytdlp.getFullPathName(), "--ignore-config", "--no-playlist", "--encoding",
-        "utf-8", // the title and paths it prints (on Windows it would use the ANSI code page)
+    const auto denoPath = deno.getFullPathName();
+    // No shell is involved, so nothing in `normalized` can run as a command.
+    juce::StringArray args{
+        ytdlp.getFullPathName(),
+        "--ignore-config",
+        "--no-playlist",
+        "--playlist-items",
+        "1",
+        "--ies",
+        "youtube",
+        "--encoding",
+        "utf-8",
         // Too long (or live, with no length): refused before anything is downloaded; yt-dlp exits with 101.
-        "--break-match-filters", "duration <= " + juce::String ((int) maxSongSeconds), "--js-runtimes",
-        "deno:" + deno.getFullPathName(), "-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", "-o",
-        folder.getChildFile ("%(id)s.%(ext)s").getFullPathName(), "--no-simulate", "--newline", "--progress",
-        "--progress-template", "download:juststem-progress %(progress._percent_str)s", "--print",
-        "before_dl:juststem-title %(title)s", "--print", "after_move:juststem-file %(filepath)s", "--", link.trim()
+        "--break-match-filters",
+        "duration <= " + juce::String ((int) maxSongSeconds),
     };
+    if (!denoPath.containsChar (','))
+    {
+        args.add ("--js-runtimes");
+        args.add ("deno:" + denoPath);
+    }
+    args.addArray ({ "-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", "-o",
+                     folder.getChildFile ("%(id)s.%(ext)s").getFullPathName(), "--no-simulate", "--newline",
+                     "--progress", "--progress-template", "download:juststem-progress %(progress._percent_str)s",
+                     "--print", "before_dl:juststem-title %(title)s", "--print",
+                     "after_move:juststem-file %(filepath)s", "--", normalized });
 
     if (progress) progress ("Getting audio", 0.0);
     juce::ChildProcess proc;
     if (!proc.start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
         throw std::runtime_error ("Couldn't start yt-dlp");
 
+    // Synchronize proc.kill() vs proc.isRunning() so waitpid() cannot reap the PID before kill().
+    std::mutex procMutex;
+    bool procExited = false;
+    const double startMs = juce::Time::getMillisecondCounterHiRes();
+    double lastActivityMs = startMs;
+    constexpr double kMaxTotalMs = 15.0 * 60.0 * 1000.0;
+    constexpr double kMaxIdleMs = 180.0 * 1000.0;
+
     // readProcessOutput waits until its buffer is full or yt-dlp exits, which can be a long time while
-    // yt-dlp prints nothing; this watcher ends yt-dlp on cancel so the read returns.
+    // yt-dlp prints nothing; this watcher ends yt-dlp on cancel or stall so the read returns.
     struct Watcher
     {
         std::atomic<bool> done{ false };
         std::thread thread;
-        ~Watcher()
+        void stop()
         {
             done = true;
             if (thread.joinable()) thread.join();
         }
+        ~Watcher() { stop(); }
     } watcher;
     watcher.thread = std::thread (
         [&]
         {
             while (!watcher.done.load())
             {
-                if (cancel.load())
+                const double now = juce::Time::getMillisecondCounterHiRes();
+                if (cancel.load() || (now - startMs > kMaxTotalMs))
                 {
-                    proc.kill();
+                    const std::lock_guard<std::mutex> lock (procMutex);
+                    if (!procExited) proc.kill();
                     return;
                 }
                 juce::Thread::sleep (50);
@@ -132,7 +180,16 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
         if (line.startsWith ("juststem-title "))
             result.title = line.fromFirstOccurrenceOf (" ", false, false);
         else if (line.startsWith ("juststem-file "))
-            result.file = juce::File (line.fromFirstOccurrenceOf (" ", false, false));
+        {
+            const auto rawPath = line.fromFirstOccurrenceOf (" ", false, false).trim();
+            if (rawPath.isNotEmpty())
+            {
+                const auto candidate =
+                    juce::File::isAbsolutePath (rawPath) ? juce::File (rawPath) : folder.getChildFile (rawPath);
+                if (candidate.isAChildOf (folder) && !candidate.isSymbolicLink() && candidate.existsAsFile())
+                    result.file = candidate;
+            }
+        }
         else if (line.startsWith ("juststem-progress "))
         {
             const auto pct = line.fromFirstOccurrenceOf (" ", false, false).retainCharacters ("0123456789.");
@@ -150,26 +207,49 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
     {
         if (cancel.load())
         {
-            proc.kill();
+            {
+                const std::lock_guard<std::mutex> lock (procMutex);
+                if (!procExited) proc.kill();
+            }
+            watcher.stop();
             throw std::runtime_error ("cancelled");
         }
         const int n = proc.readProcessOutput (buf, sizeof (buf));
+        const double now = juce::Time::getMillisecondCounterHiRes();
         if (n <= 0)
         {
-            if (!proc.isRunning())
+            bool running = false;
+            {
+                const std::lock_guard<std::mutex> lock (procMutex);
+                running = !procExited && proc.isRunning();
+                if (!running) procExited = true;
+            }
+            if (!running)
             {
                 readUtf8Lines (pending, nullptr, 0, true, handleLine);
                 break;
             }
+            if (now - startMs > kMaxTotalMs || now - lastActivityMs > kMaxIdleMs)
+            {
+                {
+                    const std::lock_guard<std::mutex> lock (procMutex);
+                    if (!procExited) proc.kill();
+                }
+                watcher.stop();
+                throw std::runtime_error ("YouTube download timed out");
+            }
             juce::Thread::sleep (20);
             continue;
         }
+        lastActivityMs = now;
         readUtf8Lines (pending, buf, n, false, handleLine);
     }
+    watcher.stop();
 
     if (proc.getExitCode() == 101)
         throw std::runtime_error (std::string (songTooLong().what()) + ", and neither are live streams");
-    if (proc.getExitCode() != 0 || !result.file.existsAsFile())
+    if (proc.getExitCode() != 0 || !result.file.isAChildOf (folder) || result.file.isSymbolicLink() ||
+        !result.file.existsAsFile())
     {
         auto msg = errors.trim();
         if (msg.containsIgnoreCase ("Sign in to confirm") || msg.containsIgnoreCase ("bot"))

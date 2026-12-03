@@ -73,7 +73,7 @@ inline constexpr std::array<MidiStem, 5> midiStems{ {
     0..1. Blocking; throws std::runtime_error, "cancelled" when `cancel` is set. */
 Transcription transcribe (const std::string& modelPath, const StereoAudio& audio,
                           const std::function<void (double)>& onProgress, const std::atomic<bool>& cancel,
-                          const std::string& coremlCache = {});
+                          const std::string& coremlCache = {}, const std::string& coremlPackage = {});
 
 /** The steps inside, exposed for the self-tests. */
 namespace transcription

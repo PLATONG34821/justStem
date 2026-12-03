@@ -205,10 +205,21 @@ ChordResult detectChordsOnBeats (const ChordPeaks& peaks, double length, std::ve
     ChordResult result;
     if (length <= 0) return result;
 
-    result.beats = std::move (beats);
+    result.beats.reserve (beats.size());
+    double prevBeat = -1.0;
+    for (double b : beats)
+        if (std::isfinite (b) && b >= 0.0 && b <= 36000.0 && b > prevBeat)
+        {
+            result.beats.push_back (b);
+            prevBeat = b;
+        }
     if (result.beats.empty()) // no rhythm to follow: a plain grid
-        for (double t = 0, step = 60.0 / (bpm > 0 ? bpm : 120.0); t < length; t += step)
+    {
+        const double safeBpm = (std::isfinite (bpm) && bpm > 1.0f && bpm <= 400.0f) ? bpm : 120.0;
+        const double cappedLen = std::min (length, 3600.0);
+        for (double t = 0, step = 60.0 / safeBpm; t < cappedLen; t += step)
             result.beats.push_back (t);
+    }
 
     // Units: [0, beat 0), [beat 0, beat 1), ..., [last beat, end).
     // Unit u starts at beat u - 1 (unit 0 may be empty when the first beat is at 0).

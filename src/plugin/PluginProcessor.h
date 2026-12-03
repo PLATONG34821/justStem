@@ -7,6 +7,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
+#include <memory>
+#include <mutex>
 
 namespace juststem::ui
 {
@@ -144,7 +146,12 @@ private:
     std::atomic<bool> midi{ false };
     std::atomic<int> restoringState{ 0 };
     juce::SharedResourcePointer<juststem::UpdateCheck> updateCheck;
-    std::shared_ptr<bool> alive = std::make_shared<bool> (true); // guards async job callbacks
+    struct CallbackGuard
+    {
+        std::mutex mutex;
+        bool alive = true;
+    };
+    std::shared_ptr<CallbackGuard> callbackGuard = std::make_shared<CallbackGuard>();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (justStemProcessor)
 };

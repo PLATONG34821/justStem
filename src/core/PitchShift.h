@@ -16,7 +16,7 @@ public:
     ~PitchShifter();
 
     /** Allocates; call before processing (not on the audio thread). */
-    void prepare (int channels, double rate, int maxBlock);
+    void prepare (int channels, double rate, int maxBlock, bool splitComputation = false);
     // Real-time safe from here on.
     void setSemitones (float semitones);
     int latency() const { return delay; }

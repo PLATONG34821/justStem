@@ -91,7 +91,7 @@ private:
     void primeShifter (juce::int64 targetPos);
     /** Audio thread: mixes, resamples and shifts `numSamples` (<= preparedBlock) into `buffer` at
         `start`. False once the song has ended. */
-    bool render (juce::AudioBuffer<float>& buffer, int start, int numSamples);
+    bool render (juce::AudioBuffer<float>& buffer, int start, int numSamples, bool follow);
 
     juce::SpinLock songLock;
     SongResultPtr song; // guarded by songLock; only ever released on the message thread

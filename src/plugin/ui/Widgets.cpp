@@ -170,6 +170,7 @@ void SegmentBar::change (float v)
 
 void SegmentBar::setFromX (float x)
 {
+    if (getWidth() <= 0) return;
     const float f = juce::jlimit (0.0f, 1.0f, x / (float) getWidth());
     change (std::round (f * segments) / segments * maxValue);
 }
@@ -257,7 +258,7 @@ bool mouseButtonReallyDown()
 
 void DragHandle::paint (juce::Graphics& g)
 {
-    const bool enabled = file.existsAsFile();
+    const bool enabled = fileExists;
     const auto r = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour (juce::Colours::white.withAlpha (enabled ? 0.07f : 0.03f));
     g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
@@ -276,7 +277,7 @@ void DragHandle::paint (juce::Graphics& g)
 
 void DragHandle::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragging || !file.existsAsFile() || e.getDistanceFromDragStart() < 4) return;
+    if (dragging || !fileExists || e.getDistanceFromDragStart() < 4) return;
     // One drag per press, and only while the button is really down: in a plug-in, JUCE gets mouse
     // ups late (macOS), so a stray drag event after the drop would start a second drag, which
     // drops straight away and gives the DAW the file twice (seen in Waveform).

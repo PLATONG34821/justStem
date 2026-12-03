@@ -54,8 +54,9 @@ static int separateFile (const std::string& model, const juce::File& in, const j
     auto stems = sep.separate (mix, printProgress, cancel);
     const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
     const double length = (double) mix.size() / sampleRate;
+    const double rate = secs > 0 ? length / secs : 0.0;
     std::fprintf (stderr, "\n%.1fs for %.1fs of audio on %s (%.2fx realtime)\n", secs, length,
-                  backendName (sep.backend()), length / secs);
+                  backendName (sep.backend()), rate);
     if (const float db = fitUnderFullScale (stems); db < 0)
         std::fprintf (stderr, "lowered all stems by %.2f dB so they don't clip\n", -db);
 
@@ -168,20 +169,22 @@ static int midiFolder (const juce::File& folder, const juce::File& models, const
 #endif
     for (const auto& m : midiStems)
     {
-        const auto audio = loadAudioFile (folder.getChildFile (juce::String (stemFileName (m.stem))));
+        auto stemPath = folder.getChildFile (juce::String (stemFileName (m.stem)));
+        if (!stemPath.existsAsFile()) stemPath = folder.getChildFile (juce::String (stemWavName (m.stem)));
+        const auto audio = loadAudioFile (stemPath);
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         const auto t = transcribe (
             models.getChildFile (juce::String (std::string (model::midiModelFile))).getFullPathName().toStdString(),
             audio, [&] (double f)
             { std::fprintf (stderr, "\r  %s %3d%%", stemMidiName (m.stem).data(), juce::roundToInt (f * 100)); },
-            cancel, paths::coremlCache().getFullPathName().toStdString());
+            cancel, devCoremlCache());
         const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
         const auto file = outDir.getChildFile (juce::String (stemMidiName (m.stem)));
         writeMidi (file, t, bpm, juce::String (std::string (stemName (m.stem))), m.program);
+        const double rate = secs > 0 ? (double) audio.size() / sampleRate / secs : 0.0;
         std::printf ("\r%-7s %5zu notes, %3zu pedal presses in %5.1f s (%.0fx realtime, %s) -> %s\n",
-                     std::string (stemName (m.stem)).c_str(), t.notes.size(), t.pedals.size(), secs,
-                     (double) audio.size() / sampleRate / secs, backendName (t.backend),
-                     file.getFullPathName().toRawUTF8());
+                     std::string (stemName (m.stem)).c_str(), t.notes.size(), t.pedals.size(), secs, rate,
+                     backendName (t.backend), file.getFullPathName().toRawUTF8());
         if (!t.fallbackReason.empty()) std::printf ("        GPU failed: %s\n", t.fallbackReason.c_str());
     }
     return 0;
@@ -202,8 +205,16 @@ int main (int argc, char** argv)
         if (cmd == "chords" && argc >= 3) return analyzeFolder (fileArg (argv[2]));
         if (argc < 3) return 2;
         if (cmd == "selftest")
-            return separationSelftest (argv[2], argc > 3 ? std::atoi (argv[3]) : 12,
-                                       argc > 4 ? (float) std::atof (argv[4]) : 0.0f);
+        {
+            const int seconds = argc > 3 ? std::atoi (argv[3]) : 12;
+            const float overlap = argc > 4 ? (float) std::atof (argv[4]) : 0.0f;
+            if (seconds <= 0 || overlap < 0.0f || overlap >= 0.5f)
+            {
+                std::fprintf (stderr, "error: selftest requires seconds > 0 and 0 <= overlap < 0.5\n");
+                return 2;
+            }
+            return separationSelftest (argv[2], seconds, overlap);
+        }
         if (cmd == "import" && argc >= 4) return importSong (juce::String::fromUTF8 (argv[2]), fileArg (argv[3]));
         if (cmd == "midi-selftest") return midiSelftest (fileArg (argv[2]).getFullPathName().toStdString());
         if (cmd == "midi" && argc >= 5)

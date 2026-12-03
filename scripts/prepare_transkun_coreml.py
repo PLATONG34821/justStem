@@ -68,20 +68,30 @@ class Network(torch.nn.Module):
 FP32_OPS = {"gelu", "conv", "conv_transpose", "reduce_mean", "pow", "rsqrt"}
 
 
-def fp16_op(op, _scorer=[]):
-    """Whether an op of the converted program runs in fp16 (see the top of this file)."""
-    if not _scorer:  # the scorer: the last linear before the last matmul (q . k), and everything after
-        ops = list(op.enclosing_block.operations)
-        last_matmul = max(i for i, o in enumerate(ops) if o.op_type == "matmul")
-        first = max(i for i, o in enumerate(ops[:last_matmul]) if o.op_type == "linear")
-        _scorer.append({id(o) for o in ops[first:]})
-    return op.op_type not in FP32_OPS and id(op) not in _scorer[0]
+def make_fp16_op_selector():
+    """Return a per-conversion selector for whether an op runs in fp16 (see the top of this file)."""
+    scorer = None
+
+    def fp16_op(op):
+        nonlocal scorer
+        if scorer is None:  # the scorer: the last linear before the last matmul (q . k), and everything after
+            ops = list(op.enclosing_block.operations)
+            last_matmul = max(i for i, o in enumerate(ops) if o.op_type == "matmul")
+            first = max(i for i, o in enumerate(ops[:last_matmul]) if o.op_type == "linear")
+            scorer = {id(o) for o in ops[first:]}
+        return op.op_type not in FP32_OPS and id(op) not in scorer
+
+    return fp16_op
 
 
 def main(out_zip):
     conf = moduleconf.parseFromFile(pkg_resources.resource_filename("transkun", "pretrained/2.0.conf"))["Model"]
     model = conf.module.TransKun(conf=conf.config)
-    checkpoint = torch.load(pkg_resources.resource_filename("transkun", "pretrained/2.0.pt"), map_location="cpu")
+    checkpoint = torch.load(
+        pkg_resources.resource_filename("transkun", "pretrained/2.0.pt"),
+        map_location="cpu",
+        weights_only=True,
+    )
     model.load_state_dict(checkpoint.get("best_state_dict", checkpoint.get("state_dict")), strict=False)
     model.eval()
     model.backbone.useGradientCheckpoint = False
@@ -93,7 +103,7 @@ def main(out_zip):
         traced,
         inputs=[ct.TensorType(name="featuresBatch", shape=x.shape, dtype=np.float32)],
         outputs=[ct.TensorType(name="S", dtype=np.float32), ct.TensorType(name="ctx", dtype=np.float32)],
-        compute_precision=ct.transform.FP16ComputePrecision(op_selector=fp16_op),
+        compute_precision=ct.transform.FP16ComputePrecision(op_selector=make_fp16_op_selector()),
         minimum_deployment_target=ct.target.macOS13,
         convert_to="mlprogram",
     )
@@ -102,8 +112,8 @@ def main(out_zip):
     with tempfile.TemporaryDirectory() as tmp:
         mlmodel.save(os.path.join(tmp, "transkun_piano.mlpackage"))
         base = out_zip[:-4] if out_zip.endswith(".zip") else out_zip
-        shutil.make_archive(base, "zip", tmp, "transkun_piano.mlpackage")
-    print("wrote", out_zip, os.path.getsize(out_zip), "bytes")
+        archive = shutil.make_archive(base, "zip", tmp, "transkun_piano.mlpackage")
+    print("wrote", archive, os.path.getsize(archive), "bytes")
 
 
 if __name__ == "__main__":

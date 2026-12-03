@@ -184,7 +184,7 @@ juce::Typeface::Ptr DashboardLookAndFeel::getTypefaceForFont (const juce::Font& 
 {
     // Fonts created without a typeface (TextEditor, tooltips, ...) use Inter too.
     if (f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName())
-        return font (f.isBold() ? Weight::SemiBold : Weight::Regular, f.getHeight()).getTypefacePtr();
+        return typeface (f.isBold() ? Weight::SemiBold : Weight::Regular);
     return LookAndFeel_V4::getTypefaceForFont (f);
 }
 
