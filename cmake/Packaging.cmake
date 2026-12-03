@@ -13,9 +13,10 @@
 set(JUSTSTEM_BUNDLE_MODELS "FAST" CACHE STRING "Models to bundle inside plug-in packages: FAST, ALL, or OFF")
 set_property(CACHE JUSTSTEM_BUNDLE_MODELS PROPERTY STRINGS FAST ALL OFF)
 set(JUSTSTEM_MODELS "")
+set(JUSTSTEM_MIDI_COREML_DIR "")
 if(JUSTSTEM_BUNDLE_MODELS AND NOT JUSTSTEM_BUNDLE_MODELS STREQUAL "OFF")
     # FAST: the fast model.
-    set(JUSTSTEM_MODEL "${CMAKE_SOURCE_DIR}/models/htdemucs_6s_opt.onnx")
+    set(JUSTSTEM_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/models/htdemucs_6s_opt.onnx")
     if(NOT EXISTS "${JUSTSTEM_MODEL}")
         message(FATAL_ERROR "Missing ${JUSTSTEM_MODEL}.\n"
             "Build it with scripts/prepare_demucs_onnx.py (see the comment at the top of that script).")
@@ -23,20 +24,25 @@ if(JUSTSTEM_BUNDLE_MODELS AND NOT JUSTSTEM_BUNDLE_MODELS STREQUAL "OFF")
     set(JUSTSTEM_MODELS "${JUSTSTEM_MODEL}")
     if(JUSTSTEM_BUNDLE_MODELS STREQUAL "ALL")
         # ALL: also the HQ model and the MIDI model, when they've been built / fetched.
-        set(JUSTSTEM_HQ_MODEL "${CMAKE_SOURCE_DIR}/models/bs_roformer_sw_6stem_opt.onnx")
+        set(JUSTSTEM_HQ_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/models/bs_roformer_sw_6stem_opt.onnx")
         if(EXISTS "${JUSTSTEM_HQ_MODEL}")
             list(APPEND JUSTSTEM_MODELS "${JUSTSTEM_HQ_MODEL}")
             message(STATUS "Bundling the HQ model: ${JUSTSTEM_HQ_MODEL}")
         else()
             message(STATUS "No HQ model (${JUSTSTEM_HQ_MODEL}); building without bundled HQ model. See scripts/prepare_roformer_onnx.py.")
         endif()
-        set(JUSTSTEM_MIDI_MODELS "${CMAKE_SOURCE_DIR}/models/transkun_piano.onnx"
-            "${CMAKE_SOURCE_DIR}/models/transkun_piano_heads.onnx" "${CMAKE_SOURCE_DIR}/models/transkun_piano_frontend.bin")
-        if(EXISTS "${CMAKE_SOURCE_DIR}/models/transkun_piano.onnx")
-            list(APPEND JUSTSTEM_MODELS ${JUSTSTEM_MIDI_MODELS})
+        set(JUSTSTEM_MIDI_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/models/transkun_piano.onnx")
+        set(JUSTSTEM_MIDI_HEADS "${CMAKE_CURRENT_SOURCE_DIR}/models/transkun_piano_heads.onnx")
+        set(JUSTSTEM_MIDI_FRONTEND "${CMAKE_CURRENT_SOURCE_DIR}/models/transkun_piano_frontend.bin")
+        if(EXISTS "${JUSTSTEM_MIDI_MODEL}" AND EXISTS "${JUSTSTEM_MIDI_HEADS}" AND EXISTS "${JUSTSTEM_MIDI_FRONTEND}")
+            list(APPEND JUSTSTEM_MODELS "${JUSTSTEM_MIDI_MODEL}" "${JUSTSTEM_MIDI_HEADS}" "${JUSTSTEM_MIDI_FRONTEND}")
             message(STATUS "Bundling the MIDI model")
+            if(APPLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/transkun_piano.mlpackage")
+                set(JUSTSTEM_MIDI_COREML_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models/transkun_piano.mlpackage")
+                message(STATUS "Bundling the MIDI Core ML model: ${JUSTSTEM_MIDI_COREML_DIR}")
+            endif()
         else()
-            message(STATUS "No MIDI model; building without it bundled. See scripts/fetch_model.sh midi.")
+            message(STATUS "No MIDI model (need all three transkun_piano files); building without it bundled. See scripts/fetch_model.sh midi.")
         endif()
     endif()
 endif()
@@ -63,6 +69,12 @@ function(juststem_package target)
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different ${JUSTSTEM_MODELS} "${contents}/Resources/"
                 VERBATIM)
         endif()
+        if(JUSTSTEM_MIDI_COREML_DIR)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${JUSTSTEM_MIDI_COREML_DIR}" "${contents}/Resources/transkun_piano.mlpackage"
+                VERBATIM)
+        endif()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Frameworks"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "${contents}/Frameworks/"
@@ -81,6 +93,8 @@ function(juststem_package target)
         set(binary_dir "$<TARGET_FILE_DIR:${target}>")
         if(format STREQUAL "VST3")
             set(model_dir "${binary_dir}/../Resources") # <name>.vst3/Contents/Resources
+            set(bundle "${binary_dir}/../..")          # <name>.vst3
+            set(bundle_name "${PROJECT_NAME}.vst3")
         else()
             set(model_dir "${binary_dir}")
         endif()
@@ -96,11 +110,9 @@ function(juststem_package target)
         if(UNIX) # Linux: find the runtime next to the binary
             set_target_properties(${target} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
         endif()
-        set(bundle "${binary_dir}/../..")                 # <name>.vst3
-        set(bundle_name "${PROJECT_NAME}.vst3")
     endif()
 
-    if(ARG_INSTALL_DIR)
+    if(ARG_INSTALL_DIR AND DEFINED bundle)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_INSTALL_DIR}"
             COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARG_INSTALL_DIR}/${bundle_name}"
