@@ -19,15 +19,18 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <CLI/CLI.hpp>
+
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 
 using namespace juststem;
 
 /** A path from the command line (UTF-8; relative to the current folder unless absolute). */
-static juce::File fileArg (const char* arg)
+static juce::File fileArg (const std::string& arg)
 {
-    return juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (arg));
+    return juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (arg.c_str()));
 }
 
 /** Developer tools keep their own CoreML cache, so they don't add copies to the plug-in's. */
@@ -195,40 +198,59 @@ static int midiFolder (const juce::File& folder, const juce::File& models, const
 
 int main (int argc, char** argv)
 {
-    if (argc < 2)
-    {
-        std::fprintf (stderr, "usage: see the comment at the top of tools/cli.cpp\n");
-        return 2;
-    }
-    const std::string cmd = argv[1];
+    CLI::App app{ "Separate, import and analyze audio", "juststem_cli" };
+    app.require_subcommand (1);
+    std::string input, model, output;
+    int seconds = 12;
+    float overlap = 0.0f;
+    double bpm = 120.0;
+
+    auto& analyze = *app.add_subcommand ("analyze", "Analyze an audio file");
+    analyze.add_option ("audio", input)->required();
+    analyze.add_option ("model", model);
+    auto& chords = *app.add_subcommand ("chords", "Analyze a saved song folder");
+    chords.add_option ("folder", input)->required();
+    auto& analyzeTest = *app.add_subcommand ("analyze-selftest", "Run analysis and I/O tests");
+    auto& selftest = *app.add_subcommand ("selftest", "Run separation on a test signal");
+    selftest.add_option ("model", model)->required();
+    selftest.add_option ("seconds", seconds)->check (CLI::PositiveNumber);
+    selftest.add_option ("overlap", overlap)->check (CLI::Range (0.0f, std::nextafter (0.5f, 0.0f)));
+    auto& importCmd = *app.add_subcommand ("import", "Import a file or YouTube URL to WAV");
+    importCmd.add_option ("source", input)->required();
+    importCmd.add_option ("out.wav", output)->required();
+    auto& midiTest = *app.add_subcommand ("midi-selftest", "Run MIDI transcription tests");
+    midiTest.add_option ("models", model)->required();
+    auto& midi = *app.add_subcommand ("midi", "Transcribe a saved song to MIDI");
+    midi.add_option ("song", input)->required();
+    midi.add_option ("models", model)->required();
+    midi.add_option ("output", output)->required();
+    midi.add_option ("bpm", bpm)->check (CLI::PositiveNumber);
+    auto& separate = *app.add_subcommand ("separate", "Split a file into stems");
+    separate.add_option ("model", model)->required();
+    separate.add_option ("audio", input)->required();
+    separate.add_option ("output", output)->required();
+
     try
     {
-        if (cmd == "analyze-selftest") return analysisSelftest();
-        if (cmd == "analyze" && argc >= 3) return analyzeFile (fileArg (argv[2]), argc > 3 ? argv[3] : "");
-        if (cmd == "chords" && argc >= 3) return analyzeFolder (fileArg (argv[2]));
-        if (argc < 3) return 2;
-        if (cmd == "selftest")
-        {
-            const int seconds = argc > 3 ? std::atoi (argv[3]) : 12;
-            const float overlap = argc > 4 ? (float) std::atof (argv[4]) : 0.0f;
-            if (seconds <= 0 || overlap < 0.0f || overlap >= 0.5f)
-            {
-                std::fprintf (stderr, "error: selftest requires seconds > 0 and 0 <= overlap < 0.5\n");
-                return 2;
-            }
-            return separationSelftest (argv[2], seconds, overlap);
-        }
-        if (cmd == "import" && argc >= 4) return importSong (juce::String::fromUTF8 (argv[2]), fileArg (argv[3]));
-        if (cmd == "midi-selftest") return midiSelftest (fileArg (argv[2]).getFullPathName().toStdString());
-        if (cmd == "midi" && argc >= 5)
-            return midiFolder (fileArg (argv[2]), fileArg (argv[3]), fileArg (argv[4]),
-                               argc > 5 ? std::atof (argv[5]) : 120.0);
-        if (cmd == "separate" && argc >= 5) return separateFile (argv[2], fileArg (argv[3]), fileArg (argv[4]));
+        app.parse (argc, app.ensure_utf8 (argv));
+        if (!std::isfinite (overlap)) throw CLI::ValidationError ("overlap", "Must be finite");
+        if (!std::isfinite (bpm)) throw CLI::ValidationError ("bpm", "Must be finite");
+        if (analyze.parsed()) return analyzeFile (fileArg (input), model);
+        if (chords.parsed()) return analyzeFolder (fileArg (input));
+        if (analyzeTest.parsed()) return analysisSelftest();
+        if (selftest.parsed()) return separationSelftest (model, seconds, overlap);
+        if (importCmd.parsed()) return importSong (juce::String::fromUTF8 (input.c_str()), fileArg (output));
+        if (midiTest.parsed()) return midiSelftest (fileArg (model).getFullPathName().toStdString());
+        if (midi.parsed()) return midiFolder (fileArg (input), fileArg (model), fileArg (output), bpm);
+        return separateFile (model, fileArg (input), fileArg (output));
+    }
+    catch (const CLI::ParseError& e)
+    {
+        return app.exit (e) == 0 ? 0 : 2;
     }
     catch (const std::exception& e)
     {
         std::fprintf (stderr, "\nerror: %s\n", e.what());
         return 1;
     }
-    return 2;
 }

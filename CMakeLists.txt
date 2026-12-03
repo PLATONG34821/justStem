@@ -187,10 +187,11 @@ juststem_package(justStem_Standalone)
 
 # ---------------------------------------------------------------- developer tools (not shipped)
 # juststem_cli: separate / analyse / import from the command line, plus self-tests.
+include(cmake/SuiteCli.cmake)
 juce_add_console_app(juststem_cli PRODUCT_NAME "juststem_cli" NEEDS_CURL TRUE) # `import` downloads too
 target_sources(juststem_cli PRIVATE tools/cli.cpp tools/selftest.cpp ${JUSTSTEM_IO_SOURCES})
 juststem_juce_settings(juststem_cli PRIVATE juce::juce_audio_formats) # no UI, so no GUI modules
-target_link_libraries(juststem_cli PRIVATE juce::juce_recommended_config_flags)
+target_link_libraries(juststem_cli PRIVATE juce::juce_recommended_config_flags CLI11::CLI11)
 juststem_copy_runtime(juststem_cli)
 
 # juststem_uitest: runs the real plug-in code without a DAW (screenshots, audio, save/reload).
