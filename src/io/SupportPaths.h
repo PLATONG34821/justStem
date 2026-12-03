@@ -3,6 +3,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include <cstring>
+
 namespace juststem
 {
 /** Keeps the plug-in's shared library mapped in the host process when a detached/abandoned background
@@ -18,6 +20,14 @@ inline juce::File dataOverride()
 {
     const auto v = juce::SystemStats::getEnvironmentVariable ("JUSTSTEM_DATA_DIR", {});
     return v.isNotEmpty() && juce::File::isAbsolutePath (v) ? juce::File (v) : juce::File();
+}
+
+/** True when automatic update checks are disabled via JUSTSTEM_NO_UPDATE_CHECK or JUSTSTEM_DATA_DIR. */
+inline bool updateCheckDisabled()
+{
+    if (dataOverride() != juce::File()) return true;
+    const auto v = juce::SystemStats::getEnvironmentVariable ("JUSTSTEM_NO_UPDATE_CHECK", {}).trim();
+    return v.isNotEmpty() && v != "0";
 }
 
 /** User presets retain their shipped location, or use <JUSTSTEM_DATA_DIR>/presets for isolated runs. */
@@ -38,7 +48,7 @@ inline juce::File supportRoot()
     if (const auto o = dataOverride(); o != juce::File())
     {
         const auto dir = o.getChildFile ("support");
-        dir.createDirectory();
+        if (!dir.isDirectory()) (void) dir.createDirectory();
         return dir;
     }
     auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
@@ -46,15 +56,28 @@ inline juce::File supportRoot()
     dir = dir.getChildFile ("Application Support");
 #endif
     dir = dir.getChildFile ("justStem");
-    dir.createDirectory();
+    if (!dir.isDirectory()) (void) dir.createDirectory();
     return dir;
 }
 
 /** A sub-folder of supportRoot(), created on demand. */
 inline juce::File support (const char* name)
 {
-    auto dir = supportRoot().getChildFile (name);
-    dir.createDirectory();
+    const auto root = supportRoot();
+    if (name == nullptr || name[0] == '\0')
+    {
+        jassertfalse;
+        return root;
+    }
+    const juce::String segment (name);
+    if (segment == "." || segment == ".." || segment.containsAnyOf ("/\\:"))
+    {
+        jassertfalse;
+        return root;
+    }
+    auto dir = root.getChildFile (segment);
+    if (!dir.isAChildOf (root)) return root;
+    if (!dir.isDirectory()) (void) dir.createDirectory();
     return dir;
 }
 } // namespace paths
