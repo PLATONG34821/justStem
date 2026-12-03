@@ -112,9 +112,9 @@ if(APPLE)
 endif()
 
 juce_add_plugin(justStem
-    COMPANY_NAME "just"               # the family's name in DAWs, shared with justComp (IDs below unchanged)
+    COMPANY_NAME "just"               # the family's name in DAWs, shared across the just suite (IDs below unchanged)
     BUNDLE_ID "com.juststem.juststem"
-    PLUGIN_MANUFACTURER_CODE Cvtl
+    PLUGIN_MANUFACTURER_CODE Cvtl     # shared manufacturer code across the just family
     PLUGIN_CODE Ctst                  # predates the J<letter>NN scheme (CONVENTIONS.md); kept, or saved sessions lose the plug-in
     FORMATS ${JUSTSTEM_FORMATS}
     PRODUCT_NAME "justStem"
