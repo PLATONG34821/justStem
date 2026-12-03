@@ -7,15 +7,11 @@ namespace juststem
 void StemPlayer::prepare (double rate, int maxBlock)
 {
     const juce::SpinLock::ScopedLockType sl (songLock);
-    if (!std::isfinite (rate) || rate <= 0.0 || maxBlock <= 0)
-    {
-        preparedBlock = 0;
-        return;
-    }
+    preparedBlock = 0;
+    if (!std::isfinite (rate) || rate < 8000.0 || rate > 384000.0 || maxBlock <= 0) return;
     // Cap scratch allocations for hosts that announce huge offline block sizes (process() slices larger blocks).
     maxBlock = std::min (maxBlock, 65536);
     hostRate = rate;
-    preparedBlock = maxBlock;
     const int need = (int) std::ceil (maxBlock * sampleRate / rate) + 16;
     mixL.assign ((size_t) need, 0.0f);
     mixR.assign ((size_t) need, 0.0f);
@@ -27,12 +23,13 @@ void StemPlayer::prepare (double rate, int maxBlock)
     shifted.setSize (2, maxBlock);
     interpL.reset();
     interpR.reset();
-    shifter.prepare (2, rate, maxBlock);
+    shifter.prepare (2, rate, maxBlock, true);
     // The shifter starts over, so playback stops reading ahead and re-primes at the current position.
     position = std::max<juce::int64> (0, position - readAhead);
     shiftedBy = 0;
     readAhead = 0;
     primed = false;
+    preparedBlock = maxBlock;
 }
 
 void StemPlayer::setSong (SongResultPtr s)
@@ -206,16 +203,18 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
     const juce::SpinLock::ScopedTryLockType sl (songLock);
     if (!sl.isLocked() || song == nullptr || preparedBlock <= 0) return;
 
+    const bool follow = followHost.load (std::memory_order_relaxed);
     const juce::int64 len = length;
-    const bool active = followHost ? (hostSeconds >= 0) : playing.load();
+    const bool active = follow ? (hostSeconds >= 0) : playing.load();
     juce::int64 audible = std::clamp<juce::int64> (position.load() - readAhead.load(), 0, len);
     const int t = transpose;
     const double s = seekRequest.exchange (-1);
-    const bool hostJump = followHost && active &&
+    const bool hostJump = follow && active &&
                           ((t != 0 && (shiftedBy == 0 || !primed)) ||
                            std::abs ((juce::int64) (hostSeconds * sampleRate) - audible) > 2048);
     const bool stopping = !active && wasActive;
-    const bool jumping = active && wasActive && (s >= 0 || hostJump || (t == 0 && shiftedBy != 0));
+    const bool jumping =
+        active && wasActive && (s >= 0 || hostJump || (t == 0 && shiftedBy != 0) || (t != 0 && shiftedBy == 0));
     if ((stopping || jumping) && (shiftedBy == 0 || primed))
         captureFade();
     else if (active && !wasActive)
@@ -262,7 +261,7 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
     }
 
     // Follow the DAW: play while the host plays, at the host's position.
-    if (followHost && active)
+    if (follow && active)
     {
         const auto want = (juce::int64) (hostSeconds * sampleRate);
         if ((shiftedBy != 0 && !primed) || std::abs (want - audible) > 2048)
@@ -337,15 +336,15 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
     // size, so the scratch buffers are never overrun or reallocated here.
     const int numOut = buffer.getNumSamples();
     for (int done = 0; done < numOut; done += preparedBlock)
-        if (!render (buffer, done, std::min (preparedBlock, numOut - done))) break;
+        if (!render (buffer, done, std::min (preparedBlock, numOut - done), follow)) break;
 }
 
-bool StemPlayer::render (juce::AudioBuffer<float>& buffer, int start, int numOut)
+bool StemPlayer::render (juce::AudioBuffer<float>& buffer, int start, int numOut, bool follow)
 {
     const juce::int64 len = length, pos = position, endPos = len + readAhead.load();
     if (pos >= endPos)
     {
-        if (!followHost)
+        if (!follow)
         {
             playing = false;
             position = len;
@@ -380,7 +379,7 @@ bool StemPlayer::render (juce::AudioBuffer<float>& buffer, int start, int numOut
         buffer.addFrom (0, start, out, 0, 0, numOut, 0.5f);
         buffer.addFrom (0, start, out, 1, 0, numOut, 0.5f);
     }
-    if (!followHost && position.load() >= endPos)
+    if (!follow && position.load() >= endPos)
     {
         playing = false;
         position = len;
