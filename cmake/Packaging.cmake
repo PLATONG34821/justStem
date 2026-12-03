@@ -72,6 +72,8 @@ function(juststem_package target)
                 "${JUSTSTEM_FFMPEG_LICENSE}" "${resources}/FFmpeg-COPYING.GPLv3"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${libebur128_SOURCE_DIR}/COPYING" "${resources}/libebur128-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${reproc_SOURCE_DIR}/LICENSE" "${resources}/reproc-LICENSE.txt"
             VERBATIM)
         if(JUSTSTEM_MODELS)
             add_custom_command(TARGET ${target} POST_BUILD
@@ -117,6 +119,8 @@ function(juststem_package target)
                 "${JUSTSTEM_FFMPEG_LICENSE}" "${model_dir}/FFmpeg-COPYING.GPLv3"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${libebur128_SOURCE_DIR}/COPYING" "${model_dir}/libebur128-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${reproc_SOURCE_DIR}/LICENSE" "${model_dir}/reproc-LICENSE.txt"
             VERBATIM)
         if(WIN32)
             add_custom_command(TARGET ${target} POST_BUILD

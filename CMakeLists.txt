@@ -123,7 +123,13 @@ juststem_add_fonts(juststem_fonts)
 # Settings shared by every JUCE target. The plug-in needs them PUBLIC (JUCE's format wrappers
 # must see the same configuration); the developer tools use PRIVATE. After `scope`: the JUCE modules
 # the target needs besides juce_cryptography (the src/io layer's), e.g. juce::juce_audio_utils for a UI.
-set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg)
+# Pin the upstream descriptor-enumeration fix for hosts with large descriptor limits.
+FetchContent_Declare(reproc
+    URL https://codeload.github.com/DaanDeMeyer/reproc/tar.gz/a0baaebaed47f0479ced6e906ce05ee910da9d66
+    URL_HASH SHA256=ffcfac6325518e50d89b6abc275b321c38b7febccfc21310cc32dfd1d9485c66
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(reproc)
+set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg reproc)
 
 
 # ---------------------------------------------------------------- the plug-in

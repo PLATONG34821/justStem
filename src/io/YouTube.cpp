@@ -2,11 +2,14 @@
 #include "AudioFiles.h"
 #include "ToolInstaller.h"
 
+#include <reproc/reproc.h>
+
 #include <algorithm>
-#include <mutex>
+#include <cstdint>
+#include <memory>
 #include <stdexcept>
-#include <thread>
 #include <utility>
+#include <vector>
 
 namespace juststem
 {
@@ -32,8 +35,7 @@ juce::String normalizeYouTubeLink (const juce::String& text)
     auto t = text.trim();
     if (t.isEmpty() || t.length() > 2048) return {};
 
-    // Reject control chars, spaces, quotes, backslashes, and shell/argument delimiters across the entire URL
-    // (on Windows, JUCE ChildProcess does not escape tab or backslash-quote).
+    // Reject control characters and argument delimiters anywhere in the submitted URL.
     for (int i = 0; i < t.length(); ++i)
     {
         const auto ch = t[i];
@@ -132,46 +134,31 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
                      "after_move:juststem-file %(filepath)s", "--", normalized });
 
     if (progress) progress ("Getting audio", 0.0);
-    juce::ChildProcess proc;
-    if (!proc.start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
-        throw std::runtime_error ("Couldn't start yt-dlp");
+    std::vector<const char*> argv;
+    for (const auto& arg : args)
+        argv.push_back (arg.toRawUTF8());
+    argv.push_back (nullptr);
 
-    // Synchronize proc.kill() vs proc.isRunning() so waitpid() cannot reap the PID before kill().
-    std::mutex procMutex;
-    bool procExited = false;
-    const double startMs = juce::Time::getMillisecondCounterHiRes();
-    double lastActivityMs = startMs;
-    constexpr double kMaxTotalMs = 15.0 * 60.0 * 1000.0;
-    constexpr double kMaxIdleMs = 180.0 * 1000.0;
+    const std::unique_ptr<reproc_t, decltype (&reproc_destroy)> proc (reproc_new(), reproc_destroy);
+    reproc_options options{};
+    options.nonblocking = true;
+    options.redirect.in.type = REPROC_REDIRECT_DISCARD;
+    options.redirect.err.type = REPROC_REDIRECT_STDOUT;
+    options.stop.first = { REPROC_STOP_KILL, REPROC_INFINITE };
+    if (!proc) throw std::runtime_error ("Couldn't allocate a yt-dlp process");
+    if (const auto status = reproc_start (proc.get(), argv.data(), options); status < 0)
+        throw std::runtime_error (std::string ("Couldn't start yt-dlp: ") + reproc_strerror (status));
 
-    // readProcessOutput waits until its buffer is full or yt-dlp exits, which can be a long time while
-    // yt-dlp prints nothing; this watcher ends yt-dlp on cancel or stall so the read returns.
-    struct Watcher
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    auto lastOutput = started;
+    constexpr int pollMs = 50;
+    auto checkDownload = [&]
     {
-        std::atomic<bool> done{ false };
-        std::thread thread;
-        void stop()
-        {
-            done = true;
-            if (thread.joinable()) thread.join();
-        }
-        ~Watcher() { stop(); }
-    } watcher;
-    watcher.thread = std::thread (
-        [&]
-        {
-            while (!watcher.done.load())
-            {
-                const double now = juce::Time::getMillisecondCounterHiRes();
-                if (cancel.load() || (now - startMs > kMaxTotalMs))
-                {
-                    const std::lock_guard<std::mutex> lock (procMutex);
-                    if (!procExited) proc.kill();
-                    return;
-                }
-                juce::Thread::sleep (50);
-            }
-        });
+        if (cancel.load()) throw std::runtime_error ("cancelled");
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now - started > 900'000.0 || now - lastOutput > 180'000.0)
+            throw std::runtime_error ("YouTube download timed out");
+    };
 
     std::string pending;
     juce::String errors;
@@ -202,53 +189,36 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
             DBG (line);
         }
     };
-    char buf[256]; // small, so progress lines arrive as they're printed
+    reproc_event_source output{ proc.get(), REPROC_EVENT_OUT, 0 };
+    std::uint8_t buf[4096];
     for (;;)
     {
-        if (cancel.load())
-        {
-            {
-                const std::lock_guard<std::mutex> lock (procMutex);
-                if (!procExited) proc.kill();
-            }
-            watcher.stop();
-            throw std::runtime_error ("cancelled");
-        }
-        const int n = proc.readProcessOutput (buf, sizeof (buf));
-        const double now = juce::Time::getMillisecondCounterHiRes();
-        if (n <= 0)
-        {
-            bool running = false;
-            {
-                const std::lock_guard<std::mutex> lock (procMutex);
-                running = !procExited && proc.isRunning();
-                if (!running) procExited = true;
-            }
-            if (!running)
-            {
-                readUtf8Lines (pending, nullptr, 0, true, handleLine);
-                break;
-            }
-            if (now - startMs > kMaxTotalMs || now - lastActivityMs > kMaxIdleMs)
-            {
-                {
-                    const std::lock_guard<std::mutex> lock (procMutex);
-                    if (!procExited) proc.kill();
-                }
-                watcher.stop();
-                throw std::runtime_error ("YouTube download timed out");
-            }
-            juce::Thread::sleep (20);
-            continue;
-        }
-        lastActivityMs = now;
-        readUtf8Lines (pending, buf, n, false, handleLine);
-    }
-    watcher.stop();
+        checkDownload();
+        const auto ready = reproc_poll (&output, 1, pollMs);
+        if (ready == REPROC_EPIPE) break;
+        if (ready == REPROC_ETIMEDOUT || ready == 0) continue;
+        if (ready < 0) throw std::runtime_error ("Couldn't read yt-dlp output");
 
-    if (proc.getExitCode() == 101)
+        const auto count = reproc_read (proc.get(), REPROC_STREAM_OUT, buf, sizeof (buf));
+        if (count == REPROC_EPIPE) break;
+        if (count == REPROC_EWOULDBLOCK) continue;
+        if (count < 0) throw std::runtime_error ("Couldn't read yt-dlp output");
+        lastOutput = juce::Time::getMillisecondCounterHiRes();
+        readUtf8Lines (pending, reinterpret_cast<const char*> (buf), count, false, handleLine);
+    }
+    readUtf8Lines (pending, nullptr, 0, true, handleLine);
+
+    int exitCode;
+    do
+    {
+        checkDownload();
+        exitCode = reproc_wait (proc.get(), pollMs);
+    } while (exitCode == REPROC_ETIMEDOUT);
+    if (exitCode < 0) throw std::runtime_error ("Couldn't wait for yt-dlp");
+
+    if (exitCode == 101)
         throw std::runtime_error (std::string (songTooLong().what()) + ", and neither are live streams");
-    if (proc.getExitCode() != 0 || !result.file.isAChildOf (folder) || result.file.isSymbolicLink() ||
+    if (exitCode != 0 || !result.file.isAChildOf (folder) || result.file.isSymbolicLink() ||
         !result.file.existsAsFile())
     {
         auto msg = errors.trim();
@@ -258,7 +228,7 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
         else if (msg.containsIgnoreCase ("Requested format is not available"))
             msg = "This video has no AAC audio stream. Download the song yourself and drop the file in.";
         else if (msg.isEmpty())
-            msg = "yt-dlp failed (exit code " + juce::String (proc.getExitCode()) + ")";
+            msg = "yt-dlp failed (exit code " + juce::String (exitCode) + ")";
         throw std::runtime_error (msg.toStdString());
     }
     if (result.title.isEmpty()) result.title = result.file.getFileNameWithoutExtension();
