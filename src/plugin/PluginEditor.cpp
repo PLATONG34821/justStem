@@ -196,6 +196,7 @@ justStemEditor::justStemEditor (justStemProcessor& p) : AudioProcessorEditor (&p
 
 justStemEditor::~justStemEditor()
 {
+    stopTimer();
     proc.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
@@ -668,9 +669,9 @@ void justStemEditor::chooseFile()
     chooser = std::make_unique<juce::FileChooser> (
         "Choose a song", juce::File::getSpecialLocation (juce::File::userMusicDirectory), supportedAudioWildcards());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [safe = juce::Component::SafePointer<justStemEditor> (this)] (const juce::FileChooser& fc)
                           {
-                              if (fc.getResult().existsAsFile()) proc.startFile (fc.getResult());
+                              if (safe != nullptr && fc.getResult().existsAsFile()) safe->proc.startFile (fc.getResult());
                           });
 }
 

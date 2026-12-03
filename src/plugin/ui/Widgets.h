@@ -134,7 +134,8 @@ public:
     void setFile (juce::File f)
     {
         file = std::move (f);
-        setMouseCursor (file.existsAsFile() ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        fileExists = file.existsAsFile();
+        setMouseCursor (fileExists ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
     const juce::File& getFile() const { return file; }
@@ -150,6 +151,7 @@ public:
 private:
     const juce::Path* icon;
     juce::File file;
+    bool fileExists = false;
     bool dragging = false;
 };
 
