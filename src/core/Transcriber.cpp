@@ -64,8 +64,19 @@ std::unique_ptr<Ort::Session> openSession (const std::string& path, Backend back
 Ort::Value tensor (std::vector<float>& data, const std::vector<int64_t>& shape)
 {
     ortEnv();
-    static const auto mem = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
+    auto mem = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
     return Ort::Value::CreateTensor<float> (mem, data.data(), data.size(), shape.data(), shape.size());
+}
+
+const float* requireFloatTensor (const Ort::Value& val, std::size_t expectedElements, const char* name)
+{
+    if (!val.IsTensor()) throw std::runtime_error (std::string (name) + " is not a tensor");
+    const auto info = val.GetTensorTypeAndShapeInfo();
+    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+        throw std::runtime_error (std::string (name) + " is not float32");
+    if (info.GetElementCount() != expectedElements)
+        throw std::runtime_error (std::string (name) + " has unexpected element count");
+    return val.GetTensorData<float>();
 }
 
 int clampVelocity (long v) { return (int) std::clamp (v, 1L, 127L); }
@@ -103,7 +114,8 @@ bool earlier (const TkNote& a, const TkNote& b)
 /** ContinuousBernoulli(logits).mean, as torch computes it (a Taylor series near p = 0.5). */
 double continuousBernoulliMean (double logit)
 {
-    const double p = 1.0 / (1.0 + std::exp (-logit));
+    if (!std::isfinite (logit)) return 0.5;
+    const double p = 1.0 / (1.0 + std::exp (-std::clamp (logit, -40.0, 40.0)));
     if (p > 0.499 && p < 0.501)
     {
         const double x = p - 0.5;
@@ -135,6 +147,8 @@ namespace transcription
 std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int T, int K,
                                                              const std::vector<int>& forcedStart)
 {
+    if (K <= 0) return {};
+    if (S == nullptr || T <= 0) return std::vector<std::vector<std::pair<int, int>>> ((std::size_t) K);
     auto s = [&] (int e, int b, int k)
     { return S[((std::size_t) e * (std::size_t) T + (std::size_t) b) * (std::size_t) K + (std::size_t) k]; };
     // q[b]: the best score from frame b on; ptr: for each b, -1 (no note starts at b) or the note's end - b - 1.
@@ -170,7 +184,7 @@ std::vector<std::vector<std::pair<int, int>>> semiCrfDecode (const float* S, int
     for (int k = 0; k < K; ++k)
     {
         auto& out = result[(std::size_t) k];
-        int j = k < (int) forcedStart.size() ? forcedStart[(std::size_t) k] : 0;
+        int j = k < (int) forcedStart.size() ? std::clamp (forcedStart[(std::size_t) k], 0, T) : 0;
         while (j < T - 1)
         {
             const int sel = ptr[(std::size_t) (T - j - 2) * K + k];
@@ -269,7 +283,7 @@ std::vector<float> transkunFeatures (const std::vector<const float*>& channels, 
 
 Transcription transcribe (const std::string& modelPath, const StereoAudio& audio,
                           const std::function<void (double)>& onProgress, const std::atomic<bool>& cancel,
-                          const std::string& coremlCache)
+                          const std::string& coremlCache, const std::string& coremlPackage)
 {
     using namespace tk;
     const std::filesystem::path model (std::u8string (modelPath.begin(), modelPath.end()));
@@ -320,9 +334,13 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             int T = 0;
             auto features = transcription::transkunFeatures ({ left.data(), right.data() }, segmentSize, frontEnd, T);
             const auto [S, ctx] = net (features, T); // ctx: [tracks][T][ctxSize]
-            if (seg == 0 && backend != Backend::CPU) // a broken GPU driver gives NaNs instead of failing
-                for (std::size_t i = 0, n = (std::size_t) T * T * tracks; i < n; i += 97)
-                    if (std::isnan (S[i])) throw BadGpuOutput();
+            if (backend != Backend::CPU)             // a broken GPU driver gives NaNs instead of failing
+            {
+                for (std::size_t i = 0, total = (std::size_t) T * T * tracks; i < total; ++i)
+                    if (!std::isfinite (S[i])) throw BadGpuOutput();
+                for (std::size_t i = 0, total = (std::size_t) tracks * T * ctxSize; i < total; ++i)
+                    if (!std::isfinite (ctx[i])) throw BadGpuOutput();
+            }
             const auto path = transcription::semiCrfDecode (S, T, tracks, startPos);
 
             std::vector<float> attr;
@@ -344,9 +362,9 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             {
                 auto attrIn = tensor (attr, { nIntervals, 3 * ctxSize });
                 auto attrOut = heads->Run (Ort::RunOptions{}, headInNames, &attrIn, 1, headOutNames, 2);
-                const float* vel = attrOut[0].GetTensorData<float>(); // [n][128]
-                const float* of =
-                    attrOut[1].GetTensorData<float>(); // [n][4]: onset, offset values; onset, offset presence
+                if (attrOut.size() < 2) throw std::runtime_error ("MIDI heads returned incomplete tensors");
+                const float* vel = requireFloatTensor (attrOut[0], (std::size_t) nIntervals * 128, "vel");
+                const float* of = requireFloatTensor (attrOut[1], (std::size_t) nIntervals * 4, "of");
                 std::size_t n = 0;
                 for (int k = 0; k < tracks; ++k)
                 {
@@ -356,7 +374,10 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                         const float* v = vel + n * 128;
                         const float* o = of + n * 4;
                         auto offset = [] (float logit)
-                        { return std::clamp ((continuousBernoulliMean (logit) - 0.5) / 0.99, -0.5, 0.5); };
+                        {
+                            const double m = continuousBernoulliMean (logit);
+                            return std::isfinite (m) ? std::clamp ((m - 0.5) / 0.99, -0.5, 0.5) : 0.0;
+                        };
                         TkNote note;
                         note.symbol = symbol (k);
                         note.velocity = (int) (std::max_element (v, v + 128) - v);
@@ -410,14 +431,18 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             if (backend == Backend::CoreML)
             {
 #if defined(__APPLE__)
-                const auto package = sibling (model::midiCoreMLFile);
+                const auto package = coremlPackage.empty()
+                                         ? sibling (model::midiCoreMLFile)
+                                         : std::filesystem::path (std::u8string (coremlPackage.begin(),
+                                                                                 coremlPackage.end()));
                 if (coremlCache.empty() || !std::filesystem::is_directory (package)) continue; // not installed
                 // Compiled once per conversion, shared by the AU, VST3 and standalone. The manifest names the
                 // package's parts by IDs made anew by every conversion (the weights file alone can stay the same).
                 const auto cacheBase =
                     std::filesystem::path (std::u8string (coremlCache.begin(), coremlCache.end())) / package.stem();
-                CoreMLNet ml (u8 (package),
-                              Separator::coremlCacheFolder (u8 (package / "Manifest.json"), u8 (cacheBase)));
+                const auto mlCache = Separator::coremlCacheFolder (u8 (package / "Manifest.json"), u8 (cacheBase));
+                if (mlCache.empty()) continue;
+                CoreMLNet ml (u8 (package), mlCache);
                 std::vector<std::vector<float>> out;
                 byType = decode (
                     [&] (std::vector<float>& features, int T)
@@ -431,6 +456,7 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                     backend);
 #else
                 (void) coremlCache; // Core ML is macOS only
+                (void) coremlPackage;
 #endif
             }
             else
@@ -442,7 +468,11 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
                     {
                         auto in = tensor (features, { 1, T, mels, windows });
                         out = session->Run (Ort::RunOptions{}, inNames, &in, 1, outNames, 2);
-                        return std::pair{ out[0].GetTensorData<float>(), out[1].GetTensorData<float>() };
+                        if (out.size() < 2) throw std::runtime_error ("MIDI model returned incomplete tensors");
+                        return std::pair{
+                            requireFloatTensor (out[0], (std::size_t) T * T * tracks, "S"),
+                            requireFloatTensor (out[1], (std::size_t) tracks * T * ctxSize, "ctx")
+                        };
                     },
                     backend);
             }
