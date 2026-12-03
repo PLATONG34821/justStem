@@ -4,12 +4,18 @@
 
 #include <juce_cryptography/juce_cryptography.h>
 
+#include <archive.h>
+#include <archive_entry.h>
+
 #include <algorithm>
 #include <filesystem>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#if !JUCE_WINDOWS
+#include <locale.h>
+#endif
 
 #ifndef JUSTSTEM_VERSION
 #error "JUSTSTEM_VERSION must be defined (CMakeLists.txt sets it from the project version)"
@@ -273,144 +279,110 @@ juce::String findSha256InSums (const juce::String& sumsText, const juce::String&
     return expected;
 }
 
-static void extractEntryBounded (juce::ZipFile& archive, int idx, const juce::ZipFile::ZipEntry& entry,
-                          const juce::File& destDir, std::set<std::string>& seenFiles, juce::int64& totalWritten,
-                          juce::int64 maxUncompressedBytes)
-{
-    if (entry.isSymbolicLink) throw std::runtime_error ("Refusing symbolic link inside archive");
-    if (entry.uncompressedSize < 0) throw std::runtime_error ("Archive entry has negative size");
-    const auto rel = entry.filename.replaceCharacter ('\\', '/');
-    const bool isDir = rel.endsWithChar ('/');
-    const auto norm = rel.trimCharactersAtEnd ("/");
-    if (norm.isEmpty() || rel.startsWith ("/") || rel.contains (":"))
-        throw std::runtime_error ("Archive entry has invalid path");
-    const auto parts = juce::StringArray::fromTokens (norm, "/", "");
-    if (parts.isEmpty() || parts.contains ("..") || parts.contains (".") || parts.contains (""))
-        throw std::runtime_error ("Archive entry traverses parent directory");
-    if (!isDir && !seenFiles.insert (norm.toStdString()).second)
-        throw std::runtime_error ("Duplicate entry in archive: " + norm.toStdString());
-
-    juce::File cur = destDir;
-    const int nParts = parts.size();
-    for (int p = 0; p < nParts - (isDir ? 0 : 1); ++p)
-    {
-        cur = cur.getChildFile (parts[p]);
-        if (cur.exists() && cur.isSymbolicLink())
-            throw std::runtime_error ("Refusing symbolic link in archive path");
-        if (!cur.isDirectory() && !cur.createDirectory())
-            throw std::runtime_error ("Couldn't create archive directory");
-        if (cur.isSymbolicLink() || !cur.isAChildOf (destDir))
-            throw std::runtime_error ("Archive unpacked unsafe directory");
-    }
-    if (isDir) return;
-
-    const auto target = cur.getChildFile (parts[nParts - 1]);
-    if (target.exists() || target.isSymbolicLink() || !target.isAChildOf (destDir))
-        throw std::runtime_error ("Archive unpacked unsafe file");
-
-    std::unique_ptr<juce::InputStream> in (archive.createStreamForEntry (idx));
-    if (in == nullptr) throw std::runtime_error ("Couldn't unpack " + entry.filename.toStdString());
-
-    std::vector<char> buf (64 * 1024);
-    juce::FileOutputStream out (target);
-    if (!out.openedOk()) throw std::runtime_error ("Couldn't unpack " + entry.filename.toStdString());
-    for (;;)
-    {
-        const int n = in->read (buf.data(), (int) buf.size());
-        if (n < 0)
-        {
-            out.flush();
-            target.deleteFile();
-            throw std::runtime_error ("Couldn't unpack " + entry.filename.toStdString());
-        }
-        if (n == 0) break;
-        if (n > maxUncompressedBytes - totalWritten)
-        {
-            out.flush();
-            target.deleteFile();
-            throw std::runtime_error ("Archive exceeds maximum uncompressed size");
-        }
-        totalWritten += n;
-        if (!out.write (buf.data(), (std::size_t) n))
-        {
-            out.flush();
-            target.deleteFile();
-            throw std::runtime_error ("Couldn't unpack " + entry.filename.toStdString());
-        }
-    }
-    out.flush();
-    if (out.getStatus().failed())
-    {
-        target.deleteFile();
-        throw std::runtime_error ("Couldn't unpack " + entry.filename.toStdString());
-    }
-    if (target.isSymbolicLink() || !target.isAChildOf (destDir))
-    {
-        target.deleteFile();
-        throw std::runtime_error ("Archive unpacked unsafe file");
-    }
-}
-
 void extractZipSafe (const juce::File& zipFile, const juce::File& destDir, const juce::String& singleEntryName,
                      juce::int64 maxUncompressedBytes, int maxEntries)
 {
-    juce::ZipFile archive (zipFile);
-    const int numEntries = archive.getNumEntries();
-    if (numEntries <= 0 || numEntries > maxEntries)
-        throw std::runtime_error ("Archive has invalid entry count: " + zipFile.getFileName().toStdString());
-
-    auto validateHeader = [&] (const juce::ZipFile::ZipEntry& e)
+#if !JUCE_WINDOWS
+    // libarchive decodes ZIP names through the calling thread's locale.
+    // A plug-in must not change its host's process-wide locale.
+    struct ZipLocale
     {
-        if (e.isSymbolicLink) throw std::runtime_error ("Refusing symbolic link inside archive");
-        if (e.uncompressedSize < 0) throw std::runtime_error ("Archive entry has negative size");
-        const auto rel = e.filename.replaceCharacter ('\\', '/');
-        const auto norm = rel.trimCharactersAtEnd ("/");
-        if (norm.isEmpty() || rel.startsWith ("/") || rel.contains (":"))
-            throw std::runtime_error ("Archive entry has invalid path");
-        const auto parts = juce::StringArray::fromTokens (norm, "/", "");
-        if (parts.isEmpty() || parts.contains ("..") || parts.contains (".") || parts.contains (""))
-            throw std::runtime_error ("Archive entry traverses parent directory");
+        locale_t utf8 = newlocale (LC_CTYPE_MASK, "C.UTF-8", nullptr);
+        locale_t previous = nullptr;
+        ~ZipLocale()
+        {
+            if (previous != nullptr) uselocale (previous);
+            if (utf8 != nullptr) freelocale (utf8);
+        }
+    } locale;
+    if (locale.utf8 == nullptr) locale.utf8 = newlocale (LC_CTYPE_MASK, "en_US.UTF-8", nullptr);
+    if (locale.utf8 == nullptr || (locale.previous = uselocale (locale.utf8)) == nullptr)
+        throw std::runtime_error ("Couldn't select UTF-8 for archive entry names");
+#endif
+    std::unique_ptr<archive, decltype (&archive_read_free)> reader (archive_read_new(), archive_read_free);
+    if (!reader || maxUncompressedBytes < 0 || !destDir.isDirectory() || destDir.isSymbolicLink())
+        throw std::runtime_error ("Invalid archive extraction destination or limits");
+
+    auto requireOk = [&] (int status)
+    {
+        if (status != ARCHIVE_OK)
+        {
+            const auto* message = archive_error_string (reader.get());
+            throw std::runtime_error (message != nullptr ? message : "Couldn't read ZIP archive");
+        }
     };
+    requireOk (archive_read_support_format_zip_seekable (reader.get()));
+    const auto path = zipFile.getFullPathName();
+#if JUCE_WINDOWS
+    requireOk (archive_read_open_filename_w (reader.get(), path.toWideCharPointer(), 64 * 1024));
+#else
+    requireOk (archive_read_open_filename (reader.get(), path.toRawUTF8(), 64 * 1024));
+#endif
 
-    std::set<std::string> seenFiles;
-    juce::int64 totalWritten = 0;
-    if (singleEntryName.isNotEmpty())
+    juce::int64 declared = 0, written = 0;
+    int entries = 0;
+    bool found = false;
+    for (archive_entry* entry = nullptr;;)
     {
-        const int idx = archive.getIndexOfFileName (singleEntryName);
-        if (idx < 0) throw std::runtime_error ("Missing entry in archive: " + singleEntryName.toStdString());
-        const auto* entry = archive.getEntry (idx);
-        if (entry == nullptr) throw std::runtime_error ("Invalid entry in archive");
-        validateHeader (*entry);
-        if (entry->uncompressedSize > maxUncompressedBytes)
-            throw std::runtime_error ("Archive entry exceeds size limit");
-        extractEntryBounded (archive, idx, *entry, destDir, seenFiles, totalWritten, maxUncompressedBytes);
-        return;
-    }
+        const auto status = archive_read_next_header (reader.get(), &entry);
+        if (status == ARCHIVE_EOF) break;
+        requireOk (status);
+        if (++entries > maxEntries) throw std::runtime_error ("Archive has too many entries");
 
-    juce::int64 totalHeaderBytes = 0;
-    for (int i = 0; i < numEntries; ++i)
-    {
-        const auto* entry = archive.getEntry (i);
-        if (entry == nullptr) throw std::runtime_error ("Invalid entry in archive");
-        validateHeader (*entry);
-        if (entry->uncompressedSize > maxUncompressedBytes - totalHeaderBytes)
+        const auto* name = archive_entry_pathname_utf8 (entry);
+        if (name == nullptr) throw std::runtime_error ("Invalid archive entry encoding");
+        const auto rel = juce::String::fromUTF8 (name).replaceCharacter ('\\', '/');
+        if (singleEntryName.isNotEmpty() && rel != singleEntryName) continue;
+        const bool isDir = archive_entry_filetype (entry) == AE_IFDIR;
+        const auto size = archive_entry_size (entry);
+        if ((!isDir && archive_entry_filetype (entry) != AE_IFREG) || archive_entry_hardlink (entry))
+            throw std::runtime_error ("Refusing special entry inside archive");
+        if (!archive_entry_size_is_set (entry) || size < 0 || size > maxUncompressedBytes - declared)
             throw std::runtime_error ("Archive exceeds maximum uncompressed size");
-        totalHeaderBytes += entry->uncompressedSize;
-    }
+        declared += size;
 
-    for (int i = 0; i < numEntries; ++i)
-    {
-        const auto* entry = archive.getEntry (i);
-        if (entry == nullptr) throw std::runtime_error ("Invalid entry in archive");
-        extractEntryBounded (archive, i, *entry, destDir, seenFiles, totalWritten, maxUncompressedBytes);
+        const auto parts = juce::StringArray::fromTokens (rel.trimCharactersAtEnd ("/"), "/", "");
+        if (rel.startsWith ("/") || rel.contains (":") || parts.isEmpty() || parts.contains ({})
+            || parts.contains (".") || parts.contains (".."))
+            throw std::runtime_error ("Archive entry has invalid path");
+        auto target = destDir;
+        for (int i = 0; i < parts.size(); ++i)
+        {
+            target = target.getChildFile (parts[i]);
+            if (target.isSymbolicLink() || !target.isAChildOf (destDir))
+                throw std::runtime_error ("Archive unpacked unsafe path");
+            if ((isDir || i + 1 < parts.size()) && !target.createDirectory())
+                throw std::runtime_error ("Couldn't create archive directory");
+        }
+        if (isDir) continue;
+        if (target.exists()) throw std::runtime_error ("Duplicate or existing archive entry");
+        juce::TemporaryFile temp (target);
+        {
+            juce::FileOutputStream out (temp.getFile());
+            if (!out.openedOk()) throw std::runtime_error ("Couldn't write archive entry");
+            for (juce::int64 offset = 0;;)
+            {
+                const void* block = nullptr;
+                std::size_t bytes = 0;
+                la_int64_t position = 0;
+                const auto read = archive_read_data_block (reader.get(), &block, &bytes, &position);
+                if (read == ARCHIVE_EOF) break;
+                requireOk (read);
+                if (position != offset || bytes > static_cast<std::uint64_t> (maxUncompressedBytes - written))
+                    throw std::runtime_error ("Archive exceeds maximum uncompressed size");
+                if (!out.write (block, bytes)) throw std::runtime_error ("Couldn't write archive entry");
+                offset += bytes;
+                written += bytes;
+            }
+            out.flush();
+            if (out.getStatus().failed()) throw std::runtime_error ("Couldn't write archive entry");
+        }
+        if (target.exists() || target.isSymbolicLink() || !temp.overwriteTargetFileWithTemporary())
+            throw std::runtime_error ("Couldn't install archive entry");
+        found = true;
     }
-    for (const auto& entry :
-         juce::RangedDirectoryIterator (destDir, true, "*", juce::File::findFilesAndDirectories,
-                                        juce::File::FollowSymlinks::no))
-    {
-        if (entry.getFile().isSymbolicLink())
-            throw std::runtime_error ("Refusing symbolic link unpacked from archive");
-    }
+    if (entries == 0 || (singleEntryName.isNotEmpty() && !found))
+        throw std::runtime_error ("Missing entry in archive");
 }
 
 juce::File ensureYtDlp (const ProgressCallback& progress, const std::atomic<bool>& cancel)

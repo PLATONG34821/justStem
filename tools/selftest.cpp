@@ -1116,9 +1116,9 @@ int analysisSelftest()
             const std::uint32_t crc = crc32 (content);
             const std::uint32_t sz = (std::uint32_t) content.size();
             const std::uint16_t nlen = (std::uint16_t) name.size();
-            const std::string local = "PK\x03\x04" + le16 (20) + le16 (0) + le16 (0) + le16 (0) + le16 (0) +
+            const std::string local = "PK\x03\x04" + le16 (20) + le16 (1u << 11) + le16 (0) + le16 (0) + le16 (0) +
                                       le32 (crc) + le32 (sz) + le32 (sz) + le16 (nlen) + le16 (0) + name + content;
-            const std::string cd = "PK\x01\x02" + le16 (versionMade) + le16 (20) + le16 (0) + le16 (0) + le16 (0) +
+            const std::string cd = "PK\x01\x02" + le16 (versionMade) + le16 (20) + le16 (1u << 11) + le16 (0) + le16 (0) +
                                    le16 (0) + le32 (crc) + le32 (sz) + le32 (sz) + le16 (nlen) + le16 (0) +
                                    le16 (0) + le16 (0) + le16 (0) + le32 (extAttr) + le32 (0) + name;
             const std::string eocd = "PK\x05\x06" + le16 (0) + le16 (0) + le16 (1) + le16 (1) +
@@ -1173,13 +1173,14 @@ int analysisSelftest()
         check (throwsExtract (bombBytes, "bomb", 32),
                "extractZipSafe aborts compressed ZIP bombs exceeding maxUncompressedBytes mid-stream");
 
-        const auto goodBytes = buildZip ("hello.txt", "justStem", 0, 0);
+        const auto utf8Path = juce::String::fromUTF8 ("models/\xe0\xb9\x84\xe0\xb8\x9f\xe0\xb8\xa5\xe0\xb9\x8c.txt");
+        const auto goodBytes = buildZip (utf8Path.toStdString(), "justStem", 0, 0);
         zipFile.replaceWithData (goodBytes.data(), goodBytes.size());
         const auto goodOut = zipTmp.getChildFile ("good");
         goodOut.createDirectory();
         extractZipSafe (zipFile, goodOut);
-        check (goodOut.getChildFile ("hello.txt").loadFileAsString() == "justStem",
-               "extractZipSafe extracts valid archives intact");
+        check (goodOut.getChildFile (utf8Path).loadFileAsString() == "justStem",
+               "extractZipSafe extracts valid archives with UTF-8 filenames intact");
         zipTmp.deleteRecursively();
     }
 

@@ -129,7 +129,8 @@ FetchContent_Declare(reproc
     URL_HASH SHA256=ffcfac6325518e50d89b6abc275b321c38b7febccfc21310cc32dfd1d9485c66
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(reproc)
-set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg reproc)
+include(cmake/Archive.cmake)
+set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg reproc archive_static)
 
 
 # ---------------------------------------------------------------- the plug-in

@@ -64,6 +64,13 @@ function(juststem_package target)
     if(APPLE)
         set(contents "$<TARGET_BUNDLE_CONTENT_DIR:${target}>")
         set(resources "${contents}/Resources")
+        if(JUSTSTEM_ZLIB_LICENSE)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${resources}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${JUSTSTEM_ZLIB_LICENSE}" "${resources}/zlib-LICENSE.txt"
+                VERBATIM)
+        endif()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${resources}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -74,6 +81,8 @@ function(juststem_package target)
                 "${libebur128_SOURCE_DIR}/COPYING" "${resources}/libebur128-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${reproc_SOURCE_DIR}/LICENSE" "${resources}/reproc-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${JUSTSTEM_ARCHIVE_LICENSE}" "${resources}/libarchive-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${neargye-semver_SOURCE_DIR}/LICENSE" "${resources}/Neargye-semver-LICENSE.txt"
             VERBATIM)
@@ -112,6 +121,13 @@ function(juststem_package target)
         else()
             set(model_dir "${binary_dir}")
         endif()
+        if(JUSTSTEM_ZLIB_LICENSE)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${model_dir}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${JUSTSTEM_ZLIB_LICENSE}" "${model_dir}/zlib-LICENSE.txt"
+                VERBATIM)
+        endif()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "${binary_dir}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${model_dir}"
@@ -123,6 +139,8 @@ function(juststem_package target)
                 "${libebur128_SOURCE_DIR}/COPYING" "${model_dir}/libebur128-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${reproc_SOURCE_DIR}/LICENSE" "${model_dir}/reproc-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${JUSTSTEM_ARCHIVE_LICENSE}" "${model_dir}/libarchive-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${neargye-semver_SOURCE_DIR}/LICENSE" "${model_dir}/Neargye-semver-LICENSE.txt"
             VERBATIM)
