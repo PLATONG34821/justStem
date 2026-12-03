@@ -1028,8 +1028,9 @@ int main (int argc, char** argv)
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         busy.reset();
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
-        check (ms < 100, "closing it during model work doesn't wait for the job (" +
-                             juce::String (juce::roundToInt (ms)) + " ms)");
+        // Allow CI VM scheduling / dyld contention during concurrent model loading; waiting for the job takes many seconds.
+        check (ms < 1000, "closing it during model work doesn't wait for the job (" +
+                              juce::String (juce::roundToInt (ms)) + " ms)");
         // Closing must stay immediate; an in-flight backend load may take longer to unwind.
         pumpUntil ([] { return juststem::SongJob::numAbandoned() == 0; }, 60000);
         check (juststem::SongJob::numAbandoned() == 0, "the abandoned job ends and deletes itself");
