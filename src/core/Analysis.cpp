@@ -3,9 +3,12 @@
 #include "Pitch.h"
 
 #include <ebur128.h>
+#include <signalsmith-linear/fft.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <complex>
 #include <future>
 #include <memory>
 #include <numbers>
@@ -174,19 +177,41 @@ KeyResult detectKey (const std::vector<float>& x, int sr)
 // ------------------------------------------------------------------------------------ tempo
 namespace
 {
-/** detectTempo from the audio's onset envelope (dsp::onsetEnvelope). */
-TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
+std::vector<double> directAutocorrelation (const std::vector<float>& env, std::size_t maxLag)
 {
-    const double frameRate = (double) sr / dsp::onsetHop;
-    if (env.size() < 64) return {}; // too short to measure
+    std::vector<double> ac (maxLag + 1, 0.0);
+    for (std::size_t lag = 0; lag <= maxLag; ++lag)
+        for (std::size_t i = lag; i < env.size(); ++i)
+            ac[lag] += static_cast<double> (env[i]) * env[i - lag];
+    return ac;
+}
 
-    // Autocorrelation over ~8 s of lags, so the comb below can compare up to 16 beats.
-    const int maxLag = std::min ((int) env.size() - 1, (int) (frameRate * 8.0) + 2);
-    std::vector<double> ac ((size_t) maxLag + 1, 0.0);
-    for (int lag = 0; lag <= maxLag; ++lag)
-        for (std::size_t i = (size_t) lag; i < env.size(); ++i)
-            ac[(size_t) lag] += (double) env[i] * env[i - (size_t) lag];
-    if (ac[0] <= 0) return {};
+std::vector<double> fftAutocorrelation (const std::vector<float>& env, std::size_t maxLag)
+{
+    // Enough zero padding to keep the circular FFT result linear through the last lag we read.
+    const auto size = std::bit_ceil (env.size() + maxLag);
+    std::vector<double> ac (size, 0.0);
+    std::copy (env.begin(), env.end(), ac.begin());
+    std::vector<std::complex<double>> spectrum (size / 2);
+    signalsmith::linear::Pow2RealFFT<double> fft (size);
+    fft.fft (ac.data(), spectrum.data());
+
+    // Signalsmith packs DC and Nyquist into the two components of bin zero.
+    const double dc = spectrum.front().real(), nyquist = spectrum.front().imag();
+    spectrum.front() = { dc * dc, nyquist * nyquist };
+    for (std::size_t bin = 1; bin < spectrum.size(); ++bin)
+        spectrum[bin] = { std::norm (spectrum[bin]), 0.0 };
+    fft.ifft (spectrum.data(), ac.data());
+    ac.resize (maxLag + 1);
+    for (auto& value : ac)
+        value /= static_cast<double> (size);
+    return ac;
+}
+
+TempoResult tempoFromCorrelation (const std::vector<double>& ac, double frameRate, double tieTolerance)
+{
+    if (!(ac.front() > 0.0)) return {};
+    const int maxLag = static_cast<int> (ac.size()) - 1;
 
     auto acAt = [&] (double lag)
     {
@@ -210,26 +235,55 @@ TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
         return s;
     };
 
-    double bestBpm = 120, bestScore = -1;
-    for (double bpm = 60; bpm <= 200; bpm += 0.5)
-        if (const double s = score (bpm, true, 4); s > bestScore)
-        {
-            bestScore = s;
-            bestBpm = bpm;
-        }
-    // Refine to 0.01 BPM around the coarse peak (no prior: only the period matters now).
-    double fine = bestBpm, fineScore = -1;
-    for (double bpm = bestBpm - 1; bpm <= bestBpm + 1; bpm += 0.01)
+    struct Peak
     {
-        const double s = score (bpm, false, 16);
-        if (s > fineScore)
+        double bpm, margin;
+    };
+    auto findPeak = [&] (double start, double end, double step, double fallback, bool prior, int beats)
+    {
+        double bpm = fallback, best = -1.0, runnerUp = -1.0;
+        for (double candidate = start; candidate <= end; candidate += step)
         {
-            fineScore = s;
-            fine = bpm;
+            const double value = score (candidate, prior, beats);
+            if (value > best)
+            {
+                runnerUp = best;
+                best = value;
+                bpm = candidate;
+            }
+            else
+            {
+                runnerUp = std::max (runnerUp, value);
+            }
         }
+        return Peak{ bpm, best - runnerUp };
+    };
+
+    const auto coarse = findPeak (60.0, 200.0, 0.5, 120.0, true, 4);
+    if (coarse.margin <= tieTolerance) return {};
+    const auto fine = findPeak (coarse.bpm - 1, coarse.bpm + 1, 0.01, coarse.bpm, false, 16);
+    return fine.margin > tieTolerance ? TempoResult{ static_cast<float> (fine.bpm) } : TempoResult{};
+}
+
+/** Detect tempo from the audio's onset envelope. */
+TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
+{
+    if (env.size() < 64 || sr <= 0) return {};
+    const double frameRate = static_cast<double> (sr) / dsp::onsetHop;
+    // Eight seconds of lags lets the comb compare up to 16 beats.
+    const auto maxLag = std::min (env.size() - 1, static_cast<std::size_t> (frameRate * 8.0) + 2);
+
+    // Planning the FFT costs more than a direct sum for short envelopes or a small lag range.
+    if (env.size() >= 512 && maxLag >= 128)
+    {
+        const auto ac = fftAutocorrelation (env, maxLag);
+        if (!(ac.front() > 0.0)) return {};
+        const auto tempo = tempoFromCorrelation (ac, frameRate, ac.front() * 1.0e-11);
+        if (tempo.bpm > 0.0f) return tempo;
+        // Score differences within FFT roundoff shouldn't change which tempo wins a tie.
     }
 
-    return { (float) fine };
+    return tempoFromCorrelation (directAutocorrelation (env, maxLag), frameRate, -1.0);
 }
 } // namespace
 
