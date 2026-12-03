@@ -31,8 +31,9 @@ public:
         double secondsLeft = -1;
     };
 
-    /** Called on the message thread when the job ends. `error` is "cancelled" after cancel(). */
-    using Finished = std::function<void (SongResultPtr result, juce::String error)>;
+    /** Called on the message thread when the job ends. `error` is "cancelled" after cancel().
+        Returns true when the owner handled and took ownership of destroying the job. */
+    using Finished = std::function<bool (SongResultPtr result, juce::String error)>;
 
     /** @param source  a YouTube link, an audio file path, or (Reload) a saved song folder.
         @param midiModel  model::midiModelFile (its other two files beside it), or none for no MIDI.
@@ -74,7 +75,8 @@ private:
     const Finished onFinished;
     const bool allowModelDownload;
     std::atomic<bool> cancelled{ false };
-    bool abandoned = false;                   // message thread
+    std::atomic<bool> abandoned{ false };
+    bool createdFolder = false;
     mutable juce::CriticalSection statusLock; // guards current, logLines, lastStep, lastTenth
     Status current;
     juce::StringArray logLines;
