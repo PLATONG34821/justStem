@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.28)
-if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
+if(CMAKE_HOST_APPLE)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version" FORCE)
+    endif()
     if(NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Build architecture on Apple")
+        set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Build architecture on Apple" FORCE)
     endif()
 endif()
 
@@ -10,7 +12,7 @@ endif()
 # clang's Objective-C defaults, which fails with MSVC's bundled Clang ("CMAKE_OBJC_STANDARD_COMPUTED_DEFAULT
 # should be set for Clang").
 set(JUSTSTEM_LANGUAGES C CXX)
-if(APPLE)
+if(CMAKE_HOST_APPLE)
     list(APPEND JUSTSTEM_LANGUAGES OBJC OBJCXX)
 endif()
 project(justStem VERSION 0.0.9 LANGUAGES ${JUSTSTEM_LANGUAGES})
@@ -22,15 +24,7 @@ include(cmake/SuiteTargets.cmake)
 include(cmake/OnnxRuntime.cmake)
 include(cmake/Packaging.cmake)
 
-# FAAD2: AAC decoder for M4A files (GPL-2.0-or-later), built from source on every OS.
-set(FAAD_BUILD_CLI OFF CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF)
-FetchContent_Declare(faad2
-    URL https://github.com/knik0/faad2/archive/refs/tags/2.11.4.tar.gz
-    URL_HASH SHA256=ee479ccbae4a8387ab696e6f21a481bd83fe3881471cafa81b4ae59d7d3aed43
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    EXCLUDE_FROM_ALL)
-FetchContent_MakeAvailable(faad2)
+include(cmake/FFmpeg.cmake)
 
 # r8brain: high-quality sample-rate conversion, compiled into the plug-in.
 FetchContent_Declare(r8brain
@@ -111,7 +105,7 @@ juststem_add_fonts(juststem_fonts)
 # must see the same configuration); the developer tools use PRIVATE. After `scope`: the JUCE modules
 # the target needs besides juce_cryptography (the src/io layer's), e.g. juce::juce_audio_utils for a UI.
 set(JUSTSTEM_ENABLE_MP3 ON)
-set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography faad)
+set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg)
 
 
 # ---------------------------------------------------------------- the plug-in

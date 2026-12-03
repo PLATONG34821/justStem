@@ -68,6 +68,8 @@ function(juststem_package target)
             COMMAND ${CMAKE_COMMAND} -E make_directory "${resources}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${r8brain_SOURCE_DIR}/LICENSE" "${resources}/r8brain-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${JUSTSTEM_FFMPEG_LICENSE}" "${resources}/FFmpeg-COPYING.GPLv3"
             VERBATIM)
         if(JUSTSTEM_MODELS)
             add_custom_command(TARGET ${target} POST_BUILD
@@ -109,6 +111,8 @@ function(juststem_package target)
             COMMAND ${CMAKE_COMMAND} -E make_directory "${model_dir}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${r8brain_SOURCE_DIR}/LICENSE" "${model_dir}/r8brain-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${JUSTSTEM_FFMPEG_LICENSE}" "${model_dir}/FFmpeg-COPYING.GPLv3"
             VERBATIM)
         if(JUSTSTEM_MODELS)
             add_custom_command(TARGET ${target} POST_BUILD

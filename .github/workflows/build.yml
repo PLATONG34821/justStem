@@ -75,6 +75,11 @@ jobs:
             if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
           }
 
+      - name: GNU Make for FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: C:/msys64/usr/bin/bash.exe -lc 'pacman -S --needed --noconfirm make'
+
       # The model is built from the public export (see scripts/prepare_demucs_onnx.py), downloaded
       # at a pinned commit and checked (scripts/fetch_model.sh), with pinned packages; cached until
       # any of those change. One cache per OS: the same recipe gives slightly different bytes on
@@ -415,6 +420,11 @@ jobs:
           if [ -f "$RUNNER_TEMP/signing.keychain-db" ]; then
             security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
           fi
+      - name: Include FFmpeg source for the statically linked decoder
+        if: env.RELEASE == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: cp build/ffmpeg-download/ffmpeg-*.tar.xz release/
+
       - name: Upload release assets
         if: env.RELEASE == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -423,6 +433,7 @@ jobs:
           path: |
             release/*.zip
             release/*.pkg
+            release/ffmpeg-*.tar.xz
           compression-level: 0 # already compressed
           if-no-files-found: error
 
@@ -444,11 +455,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Checksums, so downloads can be checked (see the README's Install section).
-          (cd release && sha256sum *.zip *.pkg > SHA256SUMS && cat SHA256SUMS)
+          (cd release && sha256sum *.zip *.pkg ffmpeg-*.tar.xz > SHA256SUMS && cat SHA256SUMS)
           ls -l release
           pre=(); case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac # v0.0.3-ci-test
-          gh release create "$GITHUB_REF_NAME" release/*.zip release/*.pkg release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft "${pre[@]}" \
-            --title "justStem ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" release/*.zip release/*.pkg release/ffmpeg-*.tar.xz release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft "${pre[@]}" \
+            --title "justStem ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "Includes FFmpeg under GPL v3. The FFmpeg source archive is attached and the build configuration is in cmake/FFmpeg.cmake in the tagged source."
 
   # One-time model release: models-stem* (separation models) or models-midi* (MIDI models).
   # Prerelease so /releases/latest stays on app versions. A tag whose release already exists (made by

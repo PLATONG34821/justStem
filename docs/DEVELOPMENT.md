@@ -4,16 +4,18 @@
 
 ### Prerequisites
 
-- **All OSes:** CMake ≥ 3.28, Ninja, a C++20 compiler, and Python 3.12 (for preparing ONNX models;
+- **All OSes:** CMake ≥ 3.28, Ninja, GNU Make, a C++20 compiler, and Python 3.12 (for preparing ONNX models;
   `onnxruntime` wheels target 3.12).
 - **macOS:** Xcode command-line tools (Apple Silicon `arm64`, macOS 12+ deployment target).
-- **Windows:** Visual Studio 2022 (run commands from a Developer Command Prompt, x64).
+- **Windows:** Visual Studio 2022 (run commands from a Developer Command Prompt, x64) and MSYS2
+  with GNU Make (`pacman -S make`). For an MSYS2 installation outside `C:/msys64`, set `JUSTSTEM_MSYS2_ROOT` in CMake.
 - **Linux:** GCC or Clang, `libcurl4-openssl-dev`, and JUCE's system packages (see the apt list in
   [`.github/workflows/build.yml`](../.github/workflows/build.yml)).
 
 CMake downloads and SHA-256-verifies JUCE (`8.0.15`), ONNX Runtime (`1.32.0` on macOS/Linux,
-`Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FAAD2
-(`2.11.4`), r8brain-free-src (`6.5`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
+`Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FFmpeg
+(`8.1.4`), r8brain-free-src (`6.5`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
+Choose a build directory whose absolute path has no spaces, as required by FFmpeg’s build system.
 
 ### 1. Prepare the models
 
@@ -143,7 +145,7 @@ release `SHA256SUMS`) for downloaded models, `yt-dlp`, and `Deno` over HTTPS bef
 ### Audio formats
 
 justStem decodes WAV, AIFF, FLAC, Ogg Vorbis, MP3, and M4A (AAC-LC and HE-AAC, including
-YouTube's fragmented MP4 streams) via JUCE readers and an in-house MP4 reader + FAAD2 decoder.
+YouTube's fragmented MP4 streams) via JUCE readers and FFmpeg’s MP4 demuxer and AAC decoder. FFmpeg is built into justStem.
 Encoder delay and padding (`iTunSMPB`, MP4 edit lists, LAME/FFmpeg MP3 tags) are trimmed for
 gapless, sample-aligned stems at 44.1 kHz.
 
@@ -189,7 +191,9 @@ writes transposed `.mid` files.
 - [Inter](https://rsms.me/inter/) font (embedded UI typeface): SIL Open Font License 1.1 — [`resources/fonts/OFL-LICENSE.txt`](../resources/fonts/OFL-LICENSE.txt)
 - [Phosphor Icons](https://phosphoricons.com) (UI icons in `src/plugin/ui/ThemeCore.cpp` and `Theme.cpp`): MIT — [`resources/icons/PHOSPHOR-LICENSE.txt`](../resources/icons/PHOSPHOR-LICENSE.txt)
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear): MIT
-- [FAAD2](https://github.com/knik0/faad2): GPL-2.0-or-later (used under GPL-3.0 with AGPL-3.0)
+- [FFmpeg](https://ffmpeg.org/): the bundled build uses GPL-3.0-or-later with justStem's AGPL-3.0.
+  The exact upstream source archive accompanies releases. [FFmpeg.cmake](../cmake/FFmpeg.cmake)
+  pins the archive and records the build configuration.
 - [r8brain-free-src](https://github.com/avaneev/r8brain-free-src/blob/version-6.5/LICENSE) (MIT).
   Sample rate converter designed by Aleksey Vaneev of Voxengo.
 - [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft Software License Terms (`DirectML.dll`)

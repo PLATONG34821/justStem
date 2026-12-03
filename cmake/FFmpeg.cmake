@@ -1,0 +1,83 @@
+# Build only the components used by the local M4A reader. Static linking keeps
+# the plug-in bundles self-contained. Release assets include this exact source archive.
+include(ExternalProject)
+include(ProcessorCount)
+ProcessorCount(ffmpeg_jobs)
+if(NOT ffmpeg_jobs)
+    set(ffmpeg_jobs 1)
+endif()
+
+set(JUSTSTEM_FFMPEG_ARCHIVE ffmpeg-8.1.4.tar.xz)
+set(JUSTSTEM_FFMPEG_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/ffmpeg-download")
+
+if(MSVC)
+    set(JUSTSTEM_MSYS2_ROOT "C:/msys64" CACHE PATH "MSYS2 used to build FFmpeg with MSVC")
+    find_program(ffmpeg_sh bash HINTS "${JUSTSTEM_MSYS2_ROOT}/usr/bin" NO_DEFAULT_PATH REQUIRED)
+    find_program(ffmpeg_make make HINTS "${JUSTSTEM_MSYS2_ROOT}/usr/bin" NO_DEFAULT_PATH REQUIRED)
+    set(ffmpeg_shell "${ffmpeg_sh}" -c [=[export PATH="$PATH:/usr/bin" && exec "$@"]=] --)
+    set(ffmpeg_platform --toolchain=msvc --arch=x86_64 --disable-x86asm
+        "--extra-cflags=$<IF:$<CONFIG:Debug>,-MTd,-MT>")
+    set(ffmpeg_prefix "")
+    set(ffmpeg_suffix ".lib")
+else()
+    find_program(ffmpeg_sh sh REQUIRED)
+    find_program(ffmpeg_make NAMES gmake make REQUIRED)
+    set(ffmpeg_shell)
+    set(ffmpeg_prefix lib)
+    set(ffmpeg_suffix ".a")
+    if(APPLE)
+        set(ffmpeg_platform --arch=${CMAKE_OSX_ARCHITECTURES} --cc=${CMAKE_C_COMPILER}
+            "--extra-cflags=-arch ${CMAKE_OSX_ARCHITECTURES} -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET} -fvisibility=hidden"
+            "--extra-ldflags=-arch ${CMAKE_OSX_ARCHITECTURES} -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    else()
+        set(ffmpeg_platform --cc=${CMAKE_C_COMPILER} --disable-x86asm --extra-cflags=-fvisibility=hidden)
+    endif()
+endif()
+
+# ExternalProject uses the binary directory as its working directory before
+# running configure, so create the per-configuration directories up front.
+foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${config}")
+endforeach()
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${CMAKE_BUILD_TYPE}")
+
+set(ffmpeg_install "${CMAKE_BINARY_DIR}/ffmpeg-install/$<CONFIG>")
+set(ffmpeg_libraries "")
+foreach(component avformat avcodec swresample avutil)
+    list(APPEND ffmpeg_libraries "${ffmpeg_install}/lib/${ffmpeg_prefix}${component}${ffmpeg_suffix}")
+endforeach()
+
+ExternalProject_Add(juststem_ffmpeg_build
+    PREFIX "${CMAKE_BINARY_DIR}/ffmpeg"
+    DOWNLOAD_DIR "${JUSTSTEM_FFMPEG_DOWNLOAD_DIR}"
+    URL "https://ffmpeg.org/releases/${JUSTSTEM_FFMPEG_ARCHIVE}"
+    URL_HASH SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    BINARY_DIR "${CMAKE_BINARY_DIR}/ffmpeg-build/$<CONFIG>"
+    INSTALL_DIR "${ffmpeg_install}"
+    CONFIGURE_COMMAND ${ffmpeg_shell} "${ffmpeg_sh}" <SOURCE_DIR>/configure --prefix=<INSTALL_DIR>
+        --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3
+        --disable-autodetect --disable-everything --disable-programs --disable-doc --disable-network
+        --disable-avdevice --disable-avfilter --disable-swscale
+        --enable-demuxer=mov --enable-decoder=aac --enable-protocol=file
+        ${ffmpeg_platform}
+    BUILD_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r -j${ffmpeg_jobs}
+    INSTALL_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r install
+    INSTALL_BYPRODUCTS ${ffmpeg_libraries}
+    LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON LOG_OUTPUT_ON_FAILURE ON)
+
+ExternalProject_Get_Property(juststem_ffmpeg_build SOURCE_DIR)
+set(JUSTSTEM_FFMPEG_LICENSE "${SOURCE_DIR}/COPYING.GPLv3")
+
+add_library(juststem_ffmpeg INTERFACE)
+add_dependencies(juststem_ffmpeg juststem_ffmpeg_build)
+target_include_directories(juststem_ffmpeg SYSTEM INTERFACE "${ffmpeg_install}/include")
+target_link_libraries(juststem_ffmpeg INTERFACE ${ffmpeg_libraries})
+if(MSVC)
+    target_link_libraries(juststem_ffmpeg INTERFACE bcrypt)
+elseif(APPLE)
+    target_link_libraries(juststem_ffmpeg INTERFACE "-framework CoreFoundation" "-framework CoreVideo" "-framework CoreMedia")
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(juststem_ffmpeg INTERFACE Threads::Threads m ${CMAKE_DL_LIBS})
+endif()
