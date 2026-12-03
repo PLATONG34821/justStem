@@ -84,6 +84,8 @@ function(juststem_package target)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${JUSTSTEM_ARCHIVE_LICENSE}" "${resources}/libarchive-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${JUSTSTEM_FLAC_LICENSE}" "${resources}/FLAC-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${neargye-semver_SOURCE_DIR}/LICENSE" "${resources}/Neargye-semver-LICENSE.txt"
             VERBATIM)
         if(JUSTSTEM_MODELS)
@@ -141,6 +143,8 @@ function(juststem_package target)
                 "${reproc_SOURCE_DIR}/LICENSE" "${model_dir}/reproc-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${JUSTSTEM_ARCHIVE_LICENSE}" "${model_dir}/libarchive-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${JUSTSTEM_FLAC_LICENSE}" "${model_dir}/FLAC-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${neargye-semver_SOURCE_DIR}/LICENSE" "${model_dir}/Neargye-semver-LICENSE.txt"
             VERBATIM)

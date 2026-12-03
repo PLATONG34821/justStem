@@ -2,9 +2,13 @@
 #include "../core/Resampler.h"
 #include "M4aDecoder.h"
 
+#include <FLAC/stream_encoder.h>
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <thread>
 
 namespace juststem
 {
@@ -106,11 +110,10 @@ StereoAudio loadAudioFile (const juce::File& file, double maxSeconds)
     return { std::move (decoded.left), std::move (decoded.right) };
 }
 
-namespace
+bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSample,
+               const std::function<bool()>& shouldContinue)
 {
-bool writeWith (juce::AudioFormat& format, const juce::File& file, const StereoAudio& audio, int bitsPerSample,
-                const std::function<bool()>& shouldContinue = {})
-{
+    juce::WavAudioFormat format;
     juce::TemporaryFile temp (file);
     std::unique_ptr<juce::OutputStream> stream (temp.getFile().createOutputStream());
     if (stream == nullptr) throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
@@ -139,19 +142,54 @@ bool writeWith (juce::AudioFormat& format, const juce::File& file, const StereoA
         throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
     return true;
 }
-} // namespace
-
-bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSample,
-               const std::function<bool()>& shouldContinue)
-{
-    juce::WavAudioFormat wav;
-    return writeWith (wav, file, audio, bitsPerSample, shouldContinue);
-}
 
 void writeFlac (const juce::File& file, const StereoAudio& audio, int bitsPerSample)
 {
-    juce::FlacAudioFormat flac;
-    writeWith (flac, file, audio, bitsPerSample);
+    juce::TemporaryFile temp (file);
+    std::unique_ptr<FLAC__StreamEncoder, decltype (&FLAC__stream_encoder_delete)> encoder (
+        FLAC__stream_encoder_new(), FLAC__stream_encoder_delete);
+    const auto count = std::min (audio.left.size(), audio.right.size());
+    const auto bits = std::min (bitsPerSample, 24);
+    const auto fail = [&] { throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString()); };
+    auto* enc = encoder.get();
+    if (!enc || !FLAC__stream_encoder_set_channels (enc, 2)
+        || !FLAC__stream_encoder_set_sample_rate (enc, sampleRate)
+        || !FLAC__stream_encoder_set_bits_per_sample (enc, bits)
+        || !FLAC__stream_encoder_set_compression_level (enc, 5)
+        || !FLAC__stream_encoder_set_loose_mid_side_stereo (enc, true)
+        || !FLAC__stream_encoder_set_total_samples_estimate (enc, count))
+        fail();
+
+    // Keep small writes single-threaded; cap per-stem workers for long sessions.
+    if (count >= 5 * sampleRate)
+        (void) FLAC__stream_encoder_set_num_threads (enc, std::clamp (std::thread::hardware_concurrency(), 1u, 4u));
+    if (FLAC__stream_encoder_init_file (enc, temp.getFile().getFullPathName().toRawUTF8(), nullptr, nullptr)
+        != FLAC__STREAM_ENCODER_INIT_STATUS_OK)
+        fail();
+
+    constexpr std::size_t chunk = 16384;
+    std::vector<FLAC__int32> pcm (2 * std::min (chunk, count));
+    const auto quantize = [bits] (float sample)
+    {
+        const auto scaled = sample <= -1.0f ? std::numeric_limits<int>::min()
+                            : sample >= 1.0f ? std::numeric_limits<int>::max()
+                            : std::isfinite (sample) ? juce::roundToInt (std::numeric_limits<int>::max() * double (sample))
+                            : 0;
+        return scaled >> (32 - bits);
+    };
+    for (std::size_t start = 0; start < count; start += chunk)
+    {
+        const auto size = std::min (chunk, count - start);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            pcm[2 * i] = quantize (audio.left[start + i]);
+            pcm[2 * i + 1] = quantize (audio.right[start + i]);
+        }
+        if (!FLAC__stream_encoder_process_interleaved (enc, pcm.data(), (unsigned) size))
+            fail();
+    }
+    if (!FLAC__stream_encoder_finish (enc) || !temp.overwriteTargetFileWithTemporary())
+        fail();
 }
 } // namespace juststem
 

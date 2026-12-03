@@ -718,6 +718,17 @@ int analysisSelftest()
                    std::fabs (clean.left[0] - 0.25f) < 1e-6f,
                "32-bit float WAV with NaN and +-Inf samples is scrubbed to finite audio");
 
+        for (const int depth : { 16, 24 })
+        {
+            juce::TemporaryFile flac (".flac");
+            writeFlac (flac.getFile(), dirty, depth);
+            const auto decoded = loadAudioFile (flac.getFile());
+            const auto tolerance = std::ldexp (1.0f, 1 - depth);
+            check (decoded.size() == dirty.size() && std::fabs (decoded.left[0] - 0.25f) <= tolerance
+                       && std::fabs (decoded.right[0] + 0.25f) <= tolerance && decoded.left[10] == 0.0f,
+                   "FLAC preserves stereo PCM at " + std::to_string (depth) + " bits");
+        }
+
         // Chords on PeakFrames containing NaN magnitudes must not dereference past f.end().
         ChordPeaks nanPeaks;
         nanPeaks.harmonic.size = 8192;

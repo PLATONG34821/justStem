@@ -130,7 +130,8 @@ FetchContent_Declare(reproc
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(reproc)
 include(cmake/Archive.cmake)
-set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg reproc archive_static)
+include(cmake/Flac.cmake)
+set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography juststem_ffmpeg reproc archive_static FLAC::FLAC)
 
 
 # ---------------------------------------------------------------- the plug-in
