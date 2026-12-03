@@ -206,14 +206,18 @@ const OrtRuntime& ortRuntime()
         const std::filesystem::path candidates[]{
             selfDir / "../Frameworks/libonnxruntime.1.dylib",
             selfDir / "libonnxruntime.1.dylib",
+#ifdef JUSTSTEM_DEV_ORT_SEARCH
             selfDir / "../../../onnxruntime/libonnxruntime.1.dylib",
             selfDir / "../../onnxruntime/libonnxruntime.1.dylib",
+#endif
         };
 #else
         const std::filesystem::path candidates[]{
             selfDir / "libonnxruntime.so.1",
+#ifdef JUSTSTEM_DEV_ORT_SEARCH
             selfDir / "../../../onnxruntime/libonnxruntime.so.1",
             selfDir / "../../onnxruntime/libonnxruntime.so.1",
+#endif
         };
 #endif
         void* mod = nullptr;
@@ -293,15 +297,30 @@ struct BadOutput : std::runtime_error
     BadOutput() : std::runtime_error ("model produced invalid output on this backend") {}
 };
 
-bool looksValid (const float* data, std::size_t n)
+bool hasFiniteSamples (const float* data, std::size_t n)
+{
+    for (std::size_t i = 0; i < n; ++i)
+        if (!std::isfinite (data[i])) return false;
+    return true;
+}
+
+bool hasEnergy (const float* data, std::size_t n)
 {
     double energy = 0.0;
     for (std::size_t i = 0; i < n; i += 7)
-    {
-        if (!std::isfinite (data[i])) return false;
         energy += (double) data[i] * data[i];
-    }
     return energy > 1e-12;
+}
+
+const float* requireFloatTensor (const Ort::Value& val, std::size_t expectedElements, const char* name)
+{
+    if (!val.IsTensor()) throw std::runtime_error (std::string (name) + " is not a tensor");
+    const auto info = val.GetTensorTypeAndShapeInfo();
+    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+        throw std::runtime_error (std::string (name) + " is not float32");
+    if (info.GetElementCount() != expectedElements)
+        throw std::runtime_error (std::string (name) + " has unexpected element count");
+    return val.GetTensorData<float>();
 }
 
 bool hasSignal (const std::vector<float>& planar)
@@ -453,10 +472,11 @@ struct Separator::Impl
         const std::array<std::int64_t, 3> shape{ 1, 2, chunk };
         auto input = Ort::Value::CreateTensor<float> (mem, planar.data(), planar.size(), shape.data(), shape.size());
         const char* in[]{ "mix" };
-        const char* out[]{ "stems" };
-        auto res = session->Run (Ort::RunOptions{ nullptr }, in, &input, 1, out, 1);
+        const auto out = std::vector<const char*>{ "stems" };
+        auto res = session->Run (Ort::RunOptions{ nullptr }, in, &input, 1, out.data(), 1);
+        if (res.empty()) throw std::runtime_error ("model returned no output tensor");
         waveOut = std::move (res[0]);
-        return waveOut.GetTensorData<float>();
+        return requireFloatTensor (waveOut, (std::size_t) numStems * 2 * (std::size_t) chunk, "stems");
     }
 
     const float* runSpectrogram (std::vector<float>& planar)
@@ -479,8 +499,9 @@ struct Separator::Impl
         const char* in[]{ "spec_real", "spec_imag" };
         const char* out[]{ "out_spec_real", "out_spec_imag" };
         auto res = session->Run (Ort::RunOptions{ nullptr }, in, inputs.data(), 2, out, 2);
-        const float* outRe = res[0].GetTensorData<float>();
-        const float* outIm = res[1].GetTensorData<float>();
+        if (res.size() < 2) throw std::runtime_error ("model returned incomplete spectrogram tensors");
+        const float* outRe = requireFloatTensor (res[0], 2 * (std::size_t) numStems * per, "out_spec_real");
+        const float* outIm = requireFloatTensor (res[1], 2 * (std::size_t) numStems * per, "out_spec_imag");
 
         specAudio.resize ((size_t) numStems * 2 * (size_t) chunk);
         for (std::size_t sc = 0; sc < (size_t) numStems * 2; ++sc) // stem x channel, in tensor order
@@ -507,6 +528,7 @@ std::string Separator::coremlCacheFolder (const std::string& modelPath, const st
     const fs::path base (std::u8string (cacheDir.begin(), cacheDir.end()));
     std::error_code ec;
     const auto size = fs::file_size (model, ec);
+    if (ec || size == 0) return {};
     // A fingerprint of the contents, not the modification time: the AU, VST3 and standalone each bundle
     // their own copy of the model, and those copies must share one compiled model. Hashing 32 spread-out
     // 64 KB blocks reads 2 MB, which takes milliseconds.
@@ -621,11 +643,11 @@ StemMap Separator::separate (const StereoAudio& mix, const std::function<void (c
                     std::fill (planar.begin() + len, planar.begin() + chunk, 0.0f);
                     std::fill (planar.begin() + chunk + len, planar.end(), 0.0f);
                 }
-                const bool validate = !checked && hasSignal (planar);
                 const float* audio = impl->run (planar);
-                if (validate)
+                if (!hasFiniteSamples (audio, outCount)) throw BadOutput();
+                if (!checked && hasSignal (planar))
                 {
-                    if (!looksValid (audio, outCount)) throw BadOutput();
+                    if (!hasEnergy (audio, outCount)) throw BadOutput();
                     checked = true;
                 }
 
@@ -679,6 +701,13 @@ StemMap Separator::separate (const StereoAudio& mix, const std::function<void (c
             impl->session.reset();
             if (last) throw;
         }
+        catch (const std::runtime_error&)
+        {
+            impl->clearScratch();
+            impl->session.reset();
+            if (cancel.load()) throw std::runtime_error ("cancelled");
+            if (last) throw;
+        }
     }
     throw std::runtime_error ("no backend available");
 }
@@ -695,6 +724,10 @@ float fitUnderFullScale (StemMap& stems)
         if (stem == Stem::Vocals) vocals = &audio;
         n = std::max (n, audio.size());
     }
+    for (auto* a : all)
+        for (auto* x : { &a->left, &a->right })
+            for (auto& v : *x)
+                if (!std::isfinite (v)) v = 0.0f;
     float peak = 0;
     for (int ch = 0; ch < 2; ++ch)
         for (std::size_t i = 0; i < n; ++i)
