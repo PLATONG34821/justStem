@@ -6,6 +6,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -73,5 +74,5 @@ void saveInfo (const SongResult& song);
 /** Reload a song written by saveSong (e.g. when a DAW project is reopened). Songs saved before
     chord detection existed come back with no chord segments. Stems edited since (a different
     length) are padded with silence to the longest. Throws std::runtime_error. */
-std::shared_ptr<SongResult> loadSong (const juce::File& folder);
+std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomic<bool>* cancel = nullptr);
 } // namespace juststem

@@ -268,43 +268,66 @@ void saveInfo (const SongResult& song)
     song.infoFile().replaceWithText (juce::JSON::toString (juce::var (info.release())));
 }
 
-std::shared_ptr<SongResult> loadSong (const juce::File& folder)
+std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomic<bool>* cancel)
 {
     auto song = std::make_shared<SongResult>();
     song->folder = folder;
     const auto info = juce::JSON::parse (song->infoFile());
     if (!info.isObject()) throw std::runtime_error ("The saved stems for this session were moved or deleted");
 
+    auto finiteOr = [] (double v, double fallback) { return std::isfinite (v) ? v : fallback; };
     auto& a = song->analysis;
     song->title = info["title"].toString();
-    song->durationSeconds = (double) info["durationSeconds"];
+    song->durationSeconds = std::max (0.0, finiteOr ((double) info["durationSeconds"], 0.0));
     song->model = info["model"].toString();
     song->audioHash = info["audioHash"].toString();
     // info.json can be edited or damaged: values used as indices are brought into range.
     const auto pitchClass = [] (int p) { return p < 0 ? -1 : wrapPitchClass (p); }; // -1: none
     a.key.tonic = wrapPitchClass ((int) info["keyTonic"]);
     a.key.minor = (bool) info["keyMinor"];
-    a.key.confidence = (float) (double) info["keyConfidence"];
+    a.key.confidence = (float) juce::jlimit (0.0, 1.0, finiteOr ((double) info["keyConfidence"], 0.0));
     a.key.votes = juce::jlimit (0, 3, (int) info["keyVotes"]);
-    a.key.tuningCents = (float) (double) info["tuningCents"];
-    a.tempo.bpm = (float) (double) info["bpm"];
-    a.loudness.integratedLufs = (float) (double) info["lufs"];
-    a.loudness.samplePeakDb = (float) (double) info["peakDb"];
+    a.key.tuningCents = (float) juce::jlimit (-100.0, 100.0, finiteOr ((double) info["tuningCents"], 0.0));
+    const double rawBpm = finiteOr ((double) info["bpm"], 0.0);
+    a.tempo.bpm = (rawBpm >= 0.0 && rawBpm <= 400.0) ? (float) rawBpm : 0.0f;
+    a.loudness.integratedLufs = (float) juce::jlimit (-120.0, 24.0, finiteOr ((double) info["lufs"], -70.0));
+    a.loudness.samplePeakDb = (float) juce::jlimit (-120.0, 24.0, finiteOr ((double) info["peakDb"], -100.0));
     if (const auto* beats = info["beats"].getArray())
+    {
+        double prevBeat = -1.0;
         for (const auto& b : *beats)
-            a.chords.beats.push_back ((double) b);
+        {
+            const double t = (double) b;
+            if (std::isfinite (t) && t >= 0.0 && t <= 36000.0 && t > prevBeat)
+            {
+                a.chords.beats.push_back (t);
+                prevBeat = t;
+            }
+        }
+    }
     a.chords.firstDownbeat = juce::jlimit (0, ChordResult::beatsPerBar - 1, (int) info["firstDownbeat"]);
     if (const auto* chords = info["chords"].getArray())
+    {
         for (const auto& c : *chords)
             if (c.size() == 5)
+            {
+                const double start = (double) c[0], end = (double) c[1];
+                if (!std::isfinite (start) || !std::isfinite (end) || start < 0.0 || end <= start || end > 36000.0)
+                    continue;
                 a.chords.segments.push_back (
-                    { (double) c[0],
-                      (double) c[1],
+                    { start, end,
                       { pitchClass ((int) c[2]), (ChordQuality) juce::jlimit (0, numChordQualities - 1, (int) c[3]),
                         pitchClass ((int) c[4]) } });
+            }
+        std::sort (a.chords.segments.begin(), a.chords.segments.end(),
+                   [] (const auto& x, const auto& y) { return x.start < y.start; });
+    }
 
     for (auto stem : stemOrder)
+    {
+        if (cancel != nullptr && cancel->load()) throw std::runtime_error ("cancelled");
         song->stems[stem] = loadAudioFile (song->stemFile (stem));
+    }
     // A stem edited outside justStem (trimmed, or bounced again) can come back shorter or longer than
     // the others: pad them all to the longest, so they still play and export in step.
     std::size_t longest = 0;
