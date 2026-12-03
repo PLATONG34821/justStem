@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -247,9 +246,13 @@ std::vector<float> transkunFeatures (const std::vector<const float*>& channels, 
                 range[(std::size_t) m].second = std::max (range[(std::size_t) m].second, b + 1);
             }
 
+#if defined(SIGNALSMITH_USE_ACCELERATE)
+    signalsmith::linear::Pow2RealFFT<float> fft (windowSize);
+#else
     signalsmith::linear::RealFFT<float> fft (windowSize);
+#endif
     std::vector<float> frame ((std::size_t) windowSize), power ((std::size_t) bins);
-    std::vector<std::complex<float>> spec ((std::size_t) windowSize / 2);
+    std::vector<float> specRe ((std::size_t) windowSize / 2), specIm ((std::size_t) windowSize / 2);
     std::vector<float> out ((std::size_t) nFrames * mels * windows);
     const float norm = 1.0f / (float) windowSize / (float) x.size(); // rfft "ortho" squared, averaged over channels
     const double logEps = std::log (eps);
@@ -257,17 +260,18 @@ std::vector<float> transkunFeatures (const std::vector<const float*>& channels, 
         for (int w = 0; w < windows; ++w)
         {
             std::fill (power.begin(), power.end(), 0.0f);
+            const float* wv = win + (std::size_t) w * windowSize;
             for (const auto& v : x)
             {
                 const float* src = &v[(std::size_t) (f * hopSize)];
-                const float* wv = win + (std::size_t) w * windowSize;
                 for (int i = 0; i < windowSize; ++i)
                     frame[(std::size_t) i] = (src[i] - offset) * scale * wv[i];
-                fft.fft (frame.data(), spec.data());
-                power[0] += spec[0].real() * spec[0].real();
-                power[(std::size_t) bins - 1] += spec[0].imag() * spec[0].imag(); // Nyquist, packed with DC
+                fft.fft (frame.data(), specRe.data(), specIm.data());
+                power[0] += specRe[0] * specRe[0];
+                power[(std::size_t) bins - 1] += specIm[0] * specIm[0]; // Nyquist, packed with DC
                 for (int b = 1; b < bins - 1; ++b)
-                    power[(std::size_t) b] += std::norm (spec[(std::size_t) b]);
+                    power[(std::size_t) b] += specRe[(std::size_t) b] * specRe[(std::size_t) b] +
+                                              specIm[(std::size_t) b] * specIm[(std::size_t) b];
             }
             for (int m = 0; m < mels; ++m)
             {

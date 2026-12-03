@@ -22,7 +22,6 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
-#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -349,7 +348,7 @@ public:
 
     explicit Stft (int chunk)
         : chunk (chunk), frames (1 + chunk / hop), fft (nfft), window ((size_t) nfft), frame ((size_t) nfft),
-          spectrum ((size_t) nfft / 2), windowSum ((size_t) (chunk + nfft), 0.0f)
+          specRe ((size_t) nfft / 2), specIm ((size_t) nfft / 2), windowSum ((size_t) (chunk + nfft), 0.0f)
     {
         // Not dsp::hann: that rounds once in double, and its window (at most 1 float ulp away from this
         // one) moved the HQ selftest's SI-SDR by up to 0.8 dB. The fp16 model is that sensitive.
@@ -370,15 +369,15 @@ public:
         {
             for (int i = 0; i < nfft; ++i)
                 frame[(size_t) i] = sample (x, f * hop + i - pad) * window[(size_t) i];
-            fft.fft (frame.data(), spectrum.data());
-            re[f] = spectrum[0].real(); // DC
+            fft.fft (frame.data(), specRe.data(), specIm.data());
+            re[f] = specRe[0]; // DC
             im[f] = 0.0f;
-            re[(size_t) (bins - 1) * (size_t) frames + (size_t) f] = spectrum[0].imag(); // Nyquist, packed into bin 0
+            re[(size_t) (bins - 1) * (size_t) frames + (size_t) f] = specIm[0]; // Nyquist, packed into bin 0
             im[(size_t) (bins - 1) * (size_t) frames + (size_t) f] = 0.0f;
             for (int k = 1; k < bins - 1; ++k)
             {
-                re[(size_t) k * (size_t) frames + (size_t) f] = spectrum[(size_t) k].real();
-                im[(size_t) k * (size_t) frames + (size_t) f] = spectrum[(size_t) k].imag();
+                re[(size_t) k * (size_t) frames + (size_t) f] = specRe[(size_t) k];
+                im[(size_t) k * (size_t) frames + (size_t) f] = specIm[(size_t) k];
             }
         }
     }
@@ -389,11 +388,14 @@ public:
         acc.assign ((size_t) (chunk + nfft), 0.0f);
         for (int f = 0; f < frames; ++f)
         {
-            spectrum[0] = { re[f], re[(size_t) (bins - 1) * (size_t) frames + (size_t) f] };
+            specRe[0] = re[f];
+            specIm[0] = re[(size_t) (bins - 1) * (size_t) frames + (size_t) f];
             for (int k = 1; k < bins - 1; ++k)
-                spectrum[(size_t) k] = { re[(size_t) k * (size_t) frames + (size_t) f],
-                                         im[(size_t) k * (size_t) frames + (size_t) f] };
-            fft.ifft (spectrum.data(), frame.data());
+            {
+                specRe[(size_t) k] = re[(size_t) k * (size_t) frames + (size_t) f];
+                specIm[(size_t) k] = im[(size_t) k * (size_t) frames + (size_t) f];
+            }
+            fft.ifft (specRe.data(), specIm.data(), frame.data());
             for (int i = 0; i < nfft; ++i)
                 acc[(size_t) (f * hop + i)] += frame[(size_t) i] * window[(size_t) i];
         }
@@ -414,9 +416,13 @@ private:
     }
 
     int chunk, frames;
+#if defined(SIGNALSMITH_USE_ACCELERATE)
+    signalsmith::linear::Pow2RealFFT<float> fft;
+#else
     signalsmith::linear::RealFFT<float> fft;
+#endif
     std::vector<float> window, frame;
-    std::vector<std::complex<float>> spectrum;
+    std::vector<float> specRe, specIm;
     std::vector<float> windowSum, acc;
 };
 
