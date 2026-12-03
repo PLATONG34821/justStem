@@ -134,39 +134,64 @@ std::optional<Box> child (const Bytes& b, const Box& parent, const char* type, s
     return std::nullopt;
 }
 
-/** MPEG-4 descriptor length: up to 4 bytes, 7 bits each. */
-std::size_t descriptorLength (const Bytes& b, std::size_t& pos)
-{
-    std::size_t len = 0;
-    for (int i = 0; i < 4; ++i)
-    {
-        const auto byte = b.u8 (pos++);
-        len = (len << 7) | (byte & 0x7f);
-        if ((byte & 0x80) == 0) break;
-    }
-    return len;
-}
-
 /** The AudioSpecificConfig (decoder setup bytes) from an 'esds' box. */
 std::vector<juce::uint8> audioSpecificConfig (const Bytes& b, const Box& esds)
 {
     std::size_t pos = esds.payload + 4; // version + flags
-    if (b.u8 (pos++) != 0x03) fail ("no audio decoder description");
-    descriptorLength (b, pos);
+    auto needInBox = [&] (std::size_t n)
+    {
+        if (pos > esds.end || n > esds.end - pos) fail ("it is truncated or damaged");
+        b.need (pos, n);
+    };
+    auto boxU8 = [&] ()
+    {
+        needInBox (1);
+        return b.u8 (pos++);
+    };
+    auto boxLen = [&] ()
+    {
+        std::size_t len = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto byte = boxU8();
+            len = (len << 7) | (byte & 0x7f);
+            if ((byte & 0x80) == 0) break;
+        }
+        return len;
+    };
+
+    if (boxU8() != 0x03) fail ("no audio decoder description");
+    (void) boxLen();
+    needInBox (3);
     pos += 2; // ES_ID
-    const auto flags = b.u8 (pos++);
-    if (flags & 0x80) pos += 2;                              // dependsOn_ES_ID
-    if (flags & 0x40) pos += 1u + std::size_t{ b.u8 (pos) }; // URL
-    if (flags & 0x20) pos += 2;                              // OCR_ES_ID
-    if (b.u8 (pos++) != 0x04) fail ("no audio decoder configuration");
-    descriptorLength (b, pos);
+    const auto flags = boxU8();
+    if (flags & 0x80)
+    {
+        needInBox (2);
+        pos += 2; // dependsOn_ES_ID
+    }
+    if (flags & 0x40)
+    {
+        const auto urlLen = std::size_t{ boxU8() };
+        needInBox (urlLen);
+        pos += urlLen; // URL
+    }
+    if (flags & 0x20)
+    {
+        needInBox (2);
+        pos += 2; // OCR_ES_ID
+    }
+    if (boxU8() != 0x04) fail ("no audio decoder configuration");
+    (void) boxLen();
+    needInBox (14);
     const auto objectType = b.u8 (pos);
     if (objectType != 0x40 && (objectType < 0x66 || objectType > 0x68))
         fail ("the audio isn't AAC"); // MPEG-4 / MPEG-2 AAC
     pos += 13;                        // objectType, streamType, bufferSize, max/avg bitrate
-    if (b.u8 (pos++) != 0x05) fail ("no AAC decoder settings");
-    const auto len = descriptorLength (b, pos);
-    b.need (pos, len);
+    if (boxU8() != 0x05) fail ("no AAC decoder settings");
+    const auto len = boxLen();
+    if (len > 4096) fail ("damaged AAC decoder settings");
+    needInBox (len);
     std::vector<juce::uint8> cfg (len);
     b.read (pos, cfg.data(), len);
     return cfg;
@@ -202,18 +227,25 @@ Track findAudioTrack (const Bytes& b, const Box& moov, double maxSeconds)
         if (std::strcmp (trak.type, "trak") != 0) continue;
         auto mdia = child (b, trak, "mdia");
         auto hdlr = mdia ? child (b, *mdia, "hdlr") : std::nullopt;
-        if (!hdlr || !b.is (hdlr->payload + 8, "soun")) continue; // not audio
+        if (!hdlr || hdlr->end - hdlr->payload < 12 || !b.is (hdlr->payload + 8, "soun")) continue; // not audio
 
         Track t;
         t.maxSeconds = maxSeconds;
-        if (auto tkhd = child (b, trak, "tkhd")) t.id = b.u32 (tkhd->payload + (b.u8 (tkhd->payload) == 1 ? 20 : 12));
-        if (auto mdhd = child (b, *mdia, "mdhd"))
-            t.timescale = b.u32 (mdhd->payload + (b.u8 (mdhd->payload) == 1 ? 20 : 12));
+        if (auto tkhd = child (b, trak, "tkhd"); tkhd && tkhd->end - tkhd->payload >= 1)
+        {
+            const std::size_t off = b.u8 (tkhd->payload) == 1 ? 20 : 12;
+            if (tkhd->end - tkhd->payload >= off + 4) t.id = b.u32 (tkhd->payload + off);
+        }
+        if (auto mdhd = child (b, *mdia, "mdhd"); mdhd && mdhd->end - mdhd->payload >= 1)
+        {
+            const std::size_t off = b.u8 (mdhd->payload) == 1 ? 20 : 12;
+            if (mdhd->end - mdhd->payload >= off + 4) t.timescale = b.u32 (mdhd->payload + off);
+        }
 
         auto minf = child (b, *mdia, "minf");
         auto stbl = minf ? child (b, *minf, "stbl") : std::nullopt;
         auto stsd = stbl ? child (b, *stbl, "stsd") : std::nullopt;
-        if (!stsd) fail ("the audio track has no sample description");
+        if (!stsd || stsd->end - stsd->payload < 8) fail ("the audio track has no sample description");
         auto entries = children (b, stsd->payload + 8, stsd->end);
         if (entries.empty() || std::strcmp (entries[0].type, "mp4a") != 0) fail ("the audio isn't AAC");
         // AudioSampleEntry: 28 bytes of fields, then child boxes ('esds', or 'wave' > 'esds' in QuickTime files).
@@ -221,23 +253,36 @@ Track findAudioTrack (const Bytes& b, const Box& moov, double maxSeconds)
         auto esds = child (b, mp4a, "esds", 28);
         if (!esds)
             if (auto wave = child (b, mp4a, "wave", 28)) esds = child (b, *wave, "esds");
-        if (!esds) // QuickTime v1/v2 entries have longer headers: look for the box directly
-            for (std::size_t at = mp4a.payload; at + 8 <= mp4a.end && !esds; ++at)
-                if (b.is (at + 4, "esds"))
-                    if (auto found = children (b, at, mp4a.end);
-                        !found.empty() && std::strcmp (found[0].type, "esds") == 0)
-                        esds = found[0];
+        if (!esds) // QuickTime v1/v2 entries have longer headers: look for the box in header bytes only
+        {
+            const std::size_t scanEnd = std::min (mp4a.end, mp4a.payload + 4096);
+            for (std::size_t at = mp4a.payload; at + 8 <= scanEnd && !esds; ++at)
+            {
+                if (!b.is (at + 4, "esds")) continue;
+                const std::size_t sz = b.u32 (at);
+                if (sz >= 8 && sz <= mp4a.end - at)
+                {
+                    Box candidate;
+                    std::memcpy (candidate.type, "esds", 5);
+                    candidate.start = at;
+                    candidate.payload = at + 8;
+                    candidate.end = at + sz;
+                    esds = candidate;
+                }
+            }
+        }
         if (!esds) fail ("no AAC decoder settings");
         t.config = audioSpecificConfig (b, *esds);
 
         // Edit list: the first non-empty edit says how many samples of encoder delay to skip.
         if (auto edts = child (b, trak, "edts"))
-            if (auto elst = child (b, *edts, "elst"))
+            if (auto elst = child (b, *edts, "elst"); elst && elst->end - elst->payload >= 8)
             {
                 const bool v1 = b.u8 (elst->payload) == 1;
                 const auto count = b.u32 (elst->payload + 4);
+                const std::size_t stride = v1 ? 20 : 12;
                 std::size_t at = elst->payload + 8;
-                for (juce::uint32 i = 0; i < count; ++i, at += v1 ? 20 : 12)
+                for (juce::uint32 i = 0; i < count && at + stride <= elst->end; ++i, at += stride)
                 {
                     const juce::int64 mediaTime = v1 ? (juce::int64) b.u64 (at + 8) : (juce::int32) b.u32 (at + 4);
                     if (mediaTime >= 0)
@@ -255,15 +300,24 @@ Track findAudioTrack (const Bytes& b, const Box& moov, double maxSeconds)
         auto stsc = child (b, *stbl, "stsc");
         if (stsz && stsc && (stco || co64))
         {
+            const auto offBox = stco ? stco : co64;
+            if (stsz->end - stsz->payload < 12 || offBox->end - offBox->payload < 8 ||
+                stsc->end - stsc->payload < 8)
+                fail ("damaged sample table");
             const auto fixedSize = b.u32 (stsz->payload + 4);
             const auto count = b.u32 (stsz->payload + 8);
-            const auto chunks = b.u32 ((stco ? stco : co64)->payload + 4);
+            const auto chunks = b.u32 (offBox->payload + 4);
+            if (fixedSize == 0 && (std::size_t) count > (stsz->end - (stsz->payload + 12)) / 4)
+                fail ("damaged sample table");
+            if ((std::size_t) chunks > (offBox->end - (offBox->payload + 8)) / (stco ? 4 : 8))
+                fail ("damaged sample table");
             auto chunkOffset = [&] (juce::uint32 i) -> std::size_t
             {
                 return stco ? b.u32 (stco->payload + 8 + 4 * (std::size_t) i)
                             : (std::size_t) b.u64 (co64->payload + 8 + 8 * (std::size_t) i);
             };
             const auto runs = b.u32 (stsc->payload + 4);
+            if ((std::size_t) runs > (stsc->end - (stsc->payload + 8)) / 12) fail ("damaged sample table");
             juce::uint32 sample = 0;
             for (juce::uint32 r = 0; r < runs && sample < count; ++r)
             {
@@ -282,6 +336,7 @@ Track findAudioTrack (const Bytes& b, const Box& moov, double maxSeconds)
                         const std::size_t size =
                             fixedSize != 0 ? fixedSize : b.u32 (stsz->payload + 12 + 4 * (std::size_t) sample);
                         t.addFrame ({ offset, size });
+                        if (size > std::numeric_limits<std::size_t>::max() - offset) fail ("damaged sample table");
                         offset += size;
                     }
                 }
@@ -298,7 +353,7 @@ void addFragments (const Bytes& b, const std::vector<Box>& top, const Box& moov,
     juce::uint32 defaultSize = 0;
     if (auto mvex = child (b, moov, "mvex"))
         for (auto& trex : children (b, mvex->payload, mvex->end))
-            if (std::strcmp (trex.type, "trex") == 0 && b.u32 (trex.payload + 4) == t.id)
+            if (std::strcmp (trex.type, "trex") == 0 && trex.end - trex.payload >= 20 && b.u32 (trex.payload + 4) == t.id)
                 defaultSize = b.u32 (trex.payload + 16);
 
     for (auto& moof : top)
@@ -308,34 +363,66 @@ void addFragments (const Bytes& b, const std::vector<Box>& top, const Box& moov,
         {
             if (std::strcmp (traf.type, "traf") != 0) continue;
             auto tfhd = child (b, traf, "tfhd");
-            if (!tfhd || b.u32 (tfhd->payload + 4) != t.id) continue;
+            if (!tfhd) continue;
+            if (tfhd->end - tfhd->payload < 8) fail ("damaged fragment header");
+            if (b.u32 (tfhd->payload + 4) != t.id) continue;
 
             const auto flags = b.u32 (tfhd->payload) & 0xffffff;
             std::size_t at = tfhd->payload + 8;
+            auto needTfhd = [&] (std::size_t bytes)
+            {
+                if (at > tfhd->end || bytes > tfhd->end - at) fail ("damaged fragment header");
+            };
             std::size_t base = moof.start; // default-base-is-moof, and the common default
             if (flags & 0x01)
             {
+                needTfhd (8);
                 base = (std::size_t) b.u64 (at);
                 at += 8;
             }
-            if (flags & 0x02) at += 4; // sample description index
-            if (flags & 0x08) at += 4; // default duration
+            if (flags & 0x02)
+            {
+                needTfhd (4);
+                at += 4; // sample description index
+            }
+            if (flags & 0x08)
+            {
+                needTfhd (4);
+                at += 4; // default duration
+            }
             juce::uint32 trackDefaultSize = defaultSize;
-            if (flags & 0x10) trackDefaultSize = b.u32 (at);
+            if (flags & 0x10)
+            {
+                needTfhd (4);
+                trackDefaultSize = b.u32 (at);
+            }
 
             std::size_t next = base;
             for (auto& trun : children (b, traf.payload, traf.end))
             {
-                if (std::strcmp (trun.type, "trun") != 0) continue;
+                if (std::strcmp (trun.type, "trun") != 0 || trun.end - trun.payload < 8) continue;
                 const auto tf = b.u32 (trun.payload) & 0xffffff;
                 const auto count = b.u32 (trun.payload + 4);
                 std::size_t p = trun.payload + 8;
+                auto needTrun = [&] (std::size_t bytes)
+                {
+                    if (p > trun.end || bytes > trun.end - p) fail ("damaged sample table");
+                };
                 if (tf & 0x01)
                 {
-                    next = base + (std::size_t) (juce::int32) b.u32 (p);
+                    needTrun (4);
+                    next = (std::size_t) ((juce::int64) base + (juce::int64) (juce::int32) b.u32 (p));
                     p += 4;
                 }
-                if (tf & 0x04) p += 4; // first sample flags
+                if (tf & 0x04)
+                {
+                    needTrun (4);
+                    p += 4; // first sample flags
+                }
+                const std::size_t fieldsPerSample = ((tf & 0x100) ? 4u : 0u) + ((tf & 0x200) ? 4u : 0u) +
+                                                    ((tf & 0x400) ? 4u : 0u) + ((tf & 0x800) ? 4u : 0u);
+                if (fieldsPerSample > 0 && (std::size_t) count > (trun.end - p) / fieldsPerSample)
+                    fail ("damaged sample table");
                 for (juce::uint32 i = 0; i < count; ++i)
                 {
                     if (tf & 0x100) p += 4; // duration
@@ -348,6 +435,8 @@ void addFragments (const Bytes& b, const std::vector<Box>& top, const Box& moov,
                     if (tf & 0x400) p += 4; // flags
                     if (tf & 0x800) p += 4; // composition offset
                     t.addFrame ({ next, size });
+                    if ((std::size_t) size > std::numeric_limits<std::size_t>::max() - next)
+                        fail ("damaged sample table");
                     next += size;
                 }
             }
@@ -453,9 +542,12 @@ DecodedAudio decodeM4a (const juce::File& file, double maxSeconds)
     out.right.reserve (track.frames.size() * 1024);
     std::size_t frameLength = 0; // output samples per frame: 1024, or 2048 with SBR (HE-AAC)
     bool sbr = false;
+    constexpr std::size_t maxAacPacketBytes = 65536;
     std::vector<juce::uint8> packet;
     for (const auto& f : track.frames)
     {
+        if (f.size > maxAacPacketBytes) fail ("it is truncated or damaged");
+        b.need (f.offset, f.size);
         packet.resize (f.size);
         b.read (f.offset, packet.data(), f.size);
         NeAACDecFrameInfo info{};
@@ -483,20 +575,31 @@ DecodedAudio decodeM4a (const juce::File& file, double maxSeconds)
     const std::size_t upsample = frameLength > 1024 ? 2 : 1;
     const auto alreadyDropped = (juce::int64) (track.frames.size() * frameLength) - (juce::int64) out.left.size();
     const auto gapless = iTunesGapless (b, *moov);
+    const auto maxOutSamples = (juce::int64) out.left.size();
     juce::int64 priming = 2112; // what Apple assumes when a file doesn't say (e.g. YouTube)
     if (track.editListSkip >= 0 && track.timescale > 0)
-        priming = (juce::int64) std::llround ((double) track.editListSkip * (out.sampleRate / (double) upsample) /
-                                              track.timescale);
+    {
+        const double scaledSkip =
+            (double) track.editListSkip * (out.sampleRate / (double) upsample) / (double) track.timescale;
+        priming = std::isfinite (scaledSkip)
+                      ? (juce::int64) std::llround (std::clamp (scaledSkip, 0.0, (double) maxOutSamples))
+                      : 0;
+    }
     else if (gapless.priming >= 0)
-        priming = gapless.priming;
-    const auto skip = std::clamp<juce::int64> ((priming + (sbr ? 481 : 0)) * (juce::int64) upsample - alreadyDropped, 0,
-                                               (juce::int64) out.left.size());
+    {
+        priming = std::min (gapless.priming, maxOutSamples);
+    }
+    const juce::int64 totalDelay = (priming + (sbr ? 481 : 0)) * (juce::int64) upsample;
+    const auto skip = std::clamp<juce::int64> (totalDelay - alreadyDropped, 0, maxOutSamples);
     out.left.erase (out.left.begin(), out.left.begin() + (std::ptrdiff_t) skip);
     out.right.erase (out.right.begin(), out.right.begin() + (std::ptrdiff_t) skip);
-    if (gapless.originalLength > 0)
+    if (gapless.originalLength > 0 && gapless.originalLength <= (juce::int64) out.left.size() / (juce::int64) upsample + 1)
     {
-        const auto length = (std::size_t) std::min<juce::int64> (gapless.originalLength * (juce::int64) upsample,
-                                                                 (juce::int64) out.left.size());
+        const juce::int64 scaledLen =
+            gapless.originalLength <= std::numeric_limits<juce::int64>::max() / (juce::int64) upsample
+                ? gapless.originalLength * (juce::int64) upsample
+                : (juce::int64) out.left.size();
+        const auto length = (std::size_t) std::clamp<juce::int64> (scaledLen, 0, (juce::int64) out.left.size());
         out.left.resize (length);
         out.right.resize (length);
     }
