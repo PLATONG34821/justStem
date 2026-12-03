@@ -4,7 +4,7 @@
 
 You need CMake ≥ 3.28, Ninja and a C++20 compiler: the Xcode command-line tools on macOS, Visual
 Studio 2022 (run from a "Developer" command prompt) on Windows, GCC or Clang on Linux plus JUCE's
-packages and libcurl for HTTPS (see `.github/workflows/build.yml`). JUCE, ONNX Runtime and FAAD2 are downloaded by CMake
+packages and libcurl for HTTPS (see `.github/workflows/build.yml`). JUCE, ONNX Runtime, FAAD2 and Signalsmith Stretch are downloaded by CMake
 (pinned versions, checked against their SHA-256).
 
 1. Build the model once (needs Python 3.12, as onnxruntime has no wheels for newer versions yet);
@@ -28,12 +28,12 @@ packages and libcurl for HTTPS (see `.github/workflows/build.yml`). JUCE, ONNX R
    ```
    The MIDI model (Transkun) is used as published: `scripts/fetch_model.sh midi` downloads it,
    pinned and checked by SHA-256, and on macOS its Core ML conversion too (optional: for
-   `midi-selftest` and to bundle it with `JUSTSTEM_BUNDLE_MODELS=ALL`; the plug-in downloads it the
-   first time MIDI is on):
+   `midi-selftest` and to bundle all three MIDI files—plus `transkun_piano.mlpackage` on macOS
+   when present—with `-DJUSTSTEM_BUNDLE_MODELS=ALL`; the plug-in downloads it the first time MIDI is on):
    ```sh
    scripts/fetch_model.sh midi
    ```
-2. Build:
+2. Build (pass `-DJUSTSTEM_INSTALL_PLUGINS=OFF` to leave built bundles inside `build/` instead of installing them):
    ```sh
    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
    cmake --build build
@@ -53,7 +53,8 @@ Every push is built and tested on macOS, Windows and Linux by GitHub Actions
 build/juststem_cli_artefacts/Release/juststem_cli analyze-selftest
 build/juststem_cli_artefacts/Release/juststem_cli selftest models/htdemucs_6s_opt.onnx
 build/juststem_cli_artefacts/Release/juststem_cli midi-selftest models
-build/juststem_uitest_artefacts/Release/juststem_uitest models/htdemucs_6s_opt.onnx --synth /tmp/uitest   # or pass a song path; add --hq for the HQ model
+build/juststem_uitest_artefacts/Release/juststem_uitest models/htdemucs_6s_opt.onnx --synth /tmp/uitest   # or --offline-checks without models, or pass a song path; add --hq for the HQ model
+build/juststem_host_test_artefacts/Release/juststem_host_test   # pass --vst3 path/to/justStem.vst3 on Linux/Windows or to test an uninstalled bundle
 auval -v aufx Ctst Cvtl
 pluginval --strictness-level 10 --validate-in-process --validate ~/Library/Audio/Plug-Ins/VST3/justStem.vst3
 ```
@@ -75,6 +76,7 @@ pluginval --strictness-level 10 --validate-in-process --validate ~/Library/Audio
     and refreshing an open window when it's restored;
   - the awkward cases: an error naming a file in Thai, closing the plug-in mid-job, a stem edited
     outside justStem, a damaged `info.json`.
+- `juststem_host_test`: loads the installed VST3 / AU plug-in through JUCE's plug-in hosting layer and verifies loading, parameter/state roundtrips and editor creation.
 
 Set `JUSTSTEM_DATA_DIR` to an absolute folder to keep a run's songs and caches there instead of
 in your Music folder and app data (useful for tests and screenshots).
@@ -103,6 +105,7 @@ src/io/        Files and the outside world (JUCE).
   M4aDecoder.*   M4A / MP4 reader (classic and fragmented) + FAAD2 AAC decoding
   YouTube.*      download a video's audio with yt-dlp
   ToolInstaller.* download and verify yt-dlp, Deno, the HQ AI model and the MIDI model
+  UpdateCheck.*  check GitHub releases once a day and cache/dismiss announcements
   AppPaths.h     where files are stored (on top of SupportPaths.h)
   SupportPaths.h the support folder and JUSTSTEM_DATA_DIR, shared with the other just plug-ins
 src/plugin/    The plug-in.
@@ -114,7 +117,7 @@ src/plugin/    The plug-in.
   Text.h             text helpers: BPM, m:ss, stem names
   ui/                theme (Inter font, colours, icons, buttons), widgets (key gauge, stem rows,
                      segmented tabs), the song title, the player bar, the chord view, the Storage
-                     panel and Save all (SaveStems)
+                     panel, UpdatePopup.* and Save all (SaveStems)
 tools/         Developer tools, not shipped (see Testing).
 scripts/       Builds the model file, and fetches the others.
 resources/     Embedded fonts, and the font and icon licences.
@@ -132,12 +135,15 @@ cmake/         ONNX Runtime download (per OS), packaging.
 | yt-dlp and Deno (downloaded on the first YouTube link) | `<app data>/justStem/bin/` |
 | CoreML's compiled model (macOS; makes later loads fast) | `<app data>/justStem/coreml-cache/` |
 | YouTube audio while it's being decoded (a folder per download, deleted after) | `<app data>/justStem/downloads/` |
+| Daily update check cache and dismissed version (`UpdateCheck`) | `<app data>/justStem/update-check.json`, `update-dismissed.txt` |
 
 `<app data>` is `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and `~/.config`
 on Linux. A DAW project only stores the song folder's path and the mute / solo / volume /
 transpose settings. Uninstalling the plug-in doesn't remove any of this; the Storage panel does.
 
-## Audio formats
+## Under the hood
+
+### Audio formats
 
 WAV, AIFF, FLAC, Ogg Vorbis, MP3 and M4A (AAC-LC and HE-AAC, including YouTube's fragmented
 files). The same decoders are used on every OS: JUCE's readers, plus our own MP4 reader with FAAD2
@@ -152,7 +158,7 @@ Stems are saved as 24-bit FLAC (and exported as 24-bit WAV), which can't go over
 songs decoded from AAC or MP3 often do, so when a stem, the instrumental or the full mix would, all
 the stems are lowered together, just enough (`fitUnderFullScale`; the log says by how much).
 
-## How chords are found
+### How chords are found
 
 The chords come from the separated stems: guitar + piano + other for the harmony, the bass stem
 for the bass note, and the drums for the beats. Vocals are left out (they carry the melody). In a
@@ -170,7 +176,7 @@ the bass instead.
 
 4/4 is assumed. Expect most chords right on pop and rock; dense or jazzy harmony is harder.
 
-## How MIDI is made
+### How MIDI is made
 
 With **MIDI** on (beside HQ; off by default, saved with the DAW project), after the stems are saved
 each pitched stem that's in the song (louder than -45 dB RMS) becomes a MIDI file next to it, written
@@ -194,7 +200,7 @@ logged and left without it: the split still succeeds. A song split while MIDI wa
 the next time it's split with MIDI on (the saved stems are reused). Save all copies the MIDI files,
 moved by the Transpose amount.
 
-## Transpose
+### Transpose
 
 The preview is pitch-shifted live; the shifter delays its output a little, so playback reads that
 far ahead and stays in time with the DAW. With Transpose on, Save all writes a pitch-shifted set of
@@ -205,7 +211,7 @@ stems + instrumental + full mix to a new folder, three stems at a time (about 4 
 - [JUCE](https://juce.com): AGPL-3.0 / commercial
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): MIT
 - [Inter](https://rsms.me/inter/) font (UI typeface, embedded): SIL Open Font License 1.1, see `resources/fonts/OFL-LICENSE.txt`
-- [Phosphor Icons](https://phosphoricons.com) (UI icons, path data in `src/plugin/ui/Theme.cpp`): MIT, see `resources/icons/PHOSPHOR-LICENSE.txt`
+- [Phosphor Icons](https://phosphoricons.com) (UI icons, path data in `src/plugin/ui/ThemeCore.cpp` and `src/plugin/ui/Theme.cpp`): MIT, see `resources/icons/PHOSPHOR-LICENSE.txt`
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) and
   [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) (pitch shifting): MIT
 - [FAAD2](https://github.com/knik0/faad2) (AAC decoder): GPL-2.0-or-later, used under GPL-3.0 with the AGPL

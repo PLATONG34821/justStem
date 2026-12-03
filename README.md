@@ -8,7 +8,7 @@ computer, and nothing is uploaded.
 <p align="center"><img src="docs/screenshots/stems.png" width="600" alt="justStem with a song split into stems"></p>
 
 justStem is part of the **just** family with [justComp](https://github.com/PLATONG34821/justComp), an AI-assisted
-compressor. In your DAW both are listed under **just**.
+compressor, and [justEq](https://github.com/PLATONG34821/justEq), a surgical dynamic EQ. In your DAW all three are listed under **just**.
 
 ## Features
 
