@@ -14,10 +14,10 @@ struct PitchShifter::Impl
 PitchShifter::PitchShifter() : impl (std::make_unique<Impl>()) {}
 PitchShifter::~PitchShifter() = default;
 
-void PitchShifter::prepare (int channels, double rate, int maxBlock)
+void PitchShifter::prepare (int channels, double rate, int maxBlock, bool splitComputation)
 {
     auto& s = impl->stretch;
-    s.presetDefault (channels, (float) rate);
+    s.presetDefault (channels, (float) rate, splitComputation);
     delay = s.inputLatency() + s.outputLatency();
     // Run one block of the largest size so internal buffers are allocated now, not on the audio thread.
     std::vector<std::vector<float>> in ((size_t) channels, std::vector<float> ((size_t) maxBlock, 0.0f)), out = in;
