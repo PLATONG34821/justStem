@@ -1,6 +1,7 @@
 #include "SaveStems.h"
 #include "../../io/AppPaths.h"
 
+#include <filesystem>
 #include <new>
 #include <utility>
 
@@ -13,13 +14,14 @@ namespace
 class SaveStems final : public StemExport, private juce::ThreadWithProgressWindow
 {
 public:
-    SaveStems (SongResultPtr s, int semis, juce::File folder, juce::Component* centreAround,
+    SaveStems (SongResultPtr s, int semis, juce::File folder, bool ownsDir, juce::Component* centreAround,
                std::function<void()> finished)
         : juce::ThreadWithProgressWindow (semis == 0 ? juce::String ("Saving stems")
                                                      : "Saving stems transposed " +
                                                            juce::String (semis > 0 ? "+" : "") + juce::String (semis),
                                           true, true, -1, {}, centreAround),
-          song (std::move (s)), semitones (semis), dir (std::move (folder)), onFinished (std::move (finished))
+          song (std::move (s)), semitones (semis), dir (std::move (folder)), createdDir (ownsDir),
+          onFinished (std::move (finished))
     {
         setStatusMessage (semis == 0 ? "Copying 6 stems, the instrumental, the full mix and the MIDI..."
                                      : "Pitch-shifting 6 stems, the instrumental, the full mix and the MIDI...");
@@ -29,7 +31,7 @@ public:
     {
         signalThreadShouldExit();
         stopThread (-1); // WAV writes check cancellation every 64K frames; never force-kill the thread
-        if (!done) dir.deleteRecursively();
+        if (!done && createdDir) dir.deleteRecursively();
     }
 
     void cancel() override { signalThreadShouldExit(); }
@@ -38,6 +40,11 @@ public:
 
     void run() override
     {
+        if (!createdDir)
+        {
+            error = "Couldn't create destination folder.";
+            return;
+        }
         try
         {
             const auto progress = [this] (double f)
@@ -66,7 +73,7 @@ public:
         }
         else
         {
-            dir.deleteRecursively(); // cancelled or failed: don't leave half a set behind
+            if (createdDir) dir.deleteRecursively(); // cancelled or failed: only remove folders we created
             if (error.isNotEmpty() && !userPressedCancel)
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                         "Couldn't save the stems", error);
@@ -78,6 +85,7 @@ private:
     SongResultPtr song;
     int semitones;
     juce::File dir;
+    bool createdDir = false;
     std::function<void()> onFinished;
     bool done = false;
     juce::String error;
@@ -87,13 +95,48 @@ private:
 std::unique_ptr<StemExport> startSaveStems (SongResultPtr song, int semitones, const juce::File& dest,
                                             juce::Component* centreAround, std::function<void()> onFinished)
 {
-    // A new folder each time ("... stems (2)"), so an earlier export is never overwritten.
-    auto name = song->title + " stems";
+    // A new folder each time ("... stems (2)"), created atomically so an earlier export is never overwritten.
+    juce::String suffix = " stems";
     if (semitones != 0)
-        name << " (" << (semitones > 0 ? "+" : "") << semitones << ", "
-             << juce::String (song->analysis.key.transposed (semitones).name()) << ")";
-    const auto dir = dest.getChildFile (juce::File::createLegalFileName (name)).getNonexistentSibling();
-    auto exp = std::make_unique<SaveStems> (std::move (song), semitones, dir, centreAround, std::move (onFinished));
+        suffix << " (" << (semitones > 0 ? "+" : "") << semitones << ", "
+               << juce::String (song->analysis.key.transposed (semitones).name()) << ")";
+    auto title = paths::folderNameFor (song->title);
+    // Leave margin for suffix and collision counter inside 255-byte filesystem component limits.
+    constexpr size_t maxBaseBytes = 180;
+    if (title.toUTF8().sizeInBytes() > maxBaseBytes)
+    {
+        while (title.length() > 1 && title.toUTF8().sizeInBytes() > maxBaseBytes)
+            title = title.dropLastCharacters (1);
+    }
+    const auto baseName = paths::folderNameFor (title + suffix);
+
+    juce::File dir = dest.getChildFile (baseName);
+    bool createdDir = false;
+    std::error_code ec;
+    const auto tryClaim = [&] (const juce::String& candidateName)
+    {
+        const auto candidate = dest.getChildFile (candidateName);
+        const std::string utf8 = candidate.getFullPathName().toStdString();
+        const std::filesystem::path path (std::u8string (utf8.begin(), utf8.end()));
+        if (std::filesystem::create_directory (path, ec) && !ec)
+        {
+            dir = candidate;
+            createdDir = true;
+            return true;
+        }
+        return false;
+    };
+
+    if (!tryClaim (baseName))
+    {
+        for (int n = 2; n <= 1000 && !createdDir; ++n)
+            if (tryClaim (baseName + " (" + juce::String (n) + ")")) break;
+        if (!createdDir)
+            tryClaim (baseName + " (" + juce::Uuid().toString().substring (0, 8) + ")");
+    }
+
+    auto exp = std::make_unique<SaveStems> (std::move (song), semitones, dir, createdDir, centreAround,
+                                            std::move (onFinished));
     exp->launch();
     return exp;
 }
