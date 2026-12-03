@@ -61,6 +61,7 @@ int main (int argc, char** argv)
     }
     const bool hq = argc > 4 && std::string (argv[4]) == "--hq";
     juce::ScopedJuceInitialiser_GUI gui;
+    checkWaitHelpers();
     // UTF-8 paths, relative to the current folder unless absolute.
     auto fileArg = [] (const char* arg)
     { return juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (arg)); };
@@ -198,7 +199,7 @@ int main (int argc, char** argv)
     for (const auto& line : proc->jobLog())
         std::printf ("    | %s\n", line.toRawUTF8());
     if (proc->getSong() == nullptr) return 1;
-    pumpUntil ([] { return false; }, 300); // let the editor refresh
+    pumpMs (300); // let the editor refresh
     snapshot (*editor, outDir.getChildFile ("3-results.png"));
     {
         // Screen readers name each drag handle by its row.
@@ -245,7 +246,7 @@ int main (int argc, char** argv)
     auto* storageButton = findButton (*editor, "Storage");
     check (storageButton != nullptr && storageButton->isVisible(), "Storage button shown");
     if (storageButton != nullptr) storageButton->triggerClick();
-    pumpUntil ([] { return false; }, 300);
+    pumpMs (300);
     auto* panel = findChild<juststem::ui::StoragePanel> (*editor);
     check (panel != nullptr, "Storage panel opens");
     if (panel != nullptr)
@@ -280,7 +281,7 @@ int main (int argc, char** argv)
         if (!hadFast) fastInUserModels.deleteFile();
         panel->refresh();
         check (editor->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)), "Escape handled while Storage is open");
-        pumpUntil ([] { return false; }, 200);
+        pumpMs (200);
         check (findChild<juststem::ui::StoragePanel> (*editor) == nullptr, "Storage panel closes on Escape");
     }
     {
@@ -298,7 +299,7 @@ int main (int argc, char** argv)
         check (newSong != nullptr && newSong->isVisible() && link != nullptr && !link->isVisible(),
                "link box hidden while a song is open");
         if (newSong != nullptr) newSong->triggerClick();
-        pumpUntil ([] { return false; }, 200);
+        pumpMs (200);
         check (link != nullptr && link->isVisible() && !newSong->isVisible(), "New song shows the link box");
         if (auto* paste = findButton (*editor, "Paste"))
         {
@@ -306,7 +307,7 @@ int main (int argc, char** argv)
                 juce::SystemClipboard::getTextFromClipboard(); // put the user's clipboard back afterwards
             juce::SystemClipboard::copyTextToClipboard ("  https://www.youtube.com/watch?v=test \n");
             paste->triggerClick();
-            pumpUntil ([] { return false; }, 100);
+            pumpMs (100);
             check (link->getText() == "https://www.youtube.com/watch?v=test", "Paste button fills the link box");
             check (!paste->isVisible(), "Paste button hides once the box has a link");
             snapshot (*editor, outDir.getChildFile ("3b-new-song.png"));
@@ -317,7 +318,7 @@ int main (int argc, char** argv)
             check (false, "Paste button shown");
         if (auto* back = findButton (*editor, "Back to song"); back != nullptr && back->isVisible())
             back->triggerClick();
-        pumpUntil ([] { return false; }, 200);
+        pumpMs (200);
         check (link != nullptr && !link->isVisible(), "back to the song hides it again");
     }
 
@@ -440,7 +441,7 @@ int main (int argc, char** argv)
                                                           { return b.getButtonText() == "Chords"; });
     check (chordsTab != nullptr && chordsTab->isVisible(), "Chords tab shown");
     if (chordsTab != nullptr) chordsTab->triggerClick();
-    pumpUntil ([] { return false; }, 200);
+    pumpMs (200);
     auto* view = findChild<juststem::ui::ChordView> (*editor);
     check (view != nullptr && view->isVisible(), "chord view shown");
     if (auto* cv = dynamic_cast<juststem::ui::ChordView*> (view))
@@ -468,7 +469,7 @@ int main (int argc, char** argv)
     }
     for (int i = 0; i < 2; ++i)
         if (auto* up = findButton (*editor, "Transpose up"); up != nullptr && up->isVisible()) up->triggerClick();
-    pumpUntil ([] { return false; }, 300);
+    pumpMs (300);
     check (proc->getTranspose() == 2, "transpose +2");
     check (hostListener.nonParamChanges > afterPlayerChanges + 2, "transpose notifies the host");
     {
@@ -814,16 +815,34 @@ int main (int argc, char** argv)
     {
         // Loading (or, on a first run, compiling) the model can't stop part-way: closing the plug-in
         // then mustn't wait for it, or the DAW freezes.
+        // The original song has saved stems, so starting it again would skip model work.
+        const auto closeSource = outDir.getChildFile ("uncached-close-test.wav");
+        auto closeAudio = juststem::loadAudioFile (song);
+        juce::Random nonce;
+        for (std::size_t i = 0; i < std::min<std::size_t> (64, closeAudio.size()); ++i)
+            closeAudio.left[i] = nonce.nextFloat() * 0.01f;
+        juststem::writeWav (closeSource, closeAudio);
+        check (juststem::audioFingerprint (juststem::loadAudioFile (closeSource)) != s->audioHash,
+               "Close-during-model-work fixture differs from the cached song");
         auto busy = std::make_unique<justStemProcessor> (model);
-        busy->startFile (song);
-        pumpUntil ([&] { return busy->jobStatus().step.startsWith ("Preparing"); }, 60000);
+        busy->startFile (closeSource);
+        pumpUntil ([&]
+        {
+            // The model log persists even when a fast loader moves past Preparing between polls.
+            for (const auto& line : busy->jobLog())
+                if (line.contains ("Model:")) return true;
+            return false;
+        }, 60000);
+        check (busy->isBusy(), "Uncached model job is still running before processor destruction");
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         busy.reset();
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
-        check (ms < 100, "closing it while the model loads doesn't wait for the job (" +
+        check (ms < 100, "closing it during model work doesn't wait for the job (" +
                              juce::String (juce::roundToInt (ms)) + " ms)");
-        pumpUntil ([] { return juststem::SongJob::numAbandoned() == 0; }, 10000);
+        // Closing must stay immediate; an in-flight backend load may take longer to unwind.
+        pumpUntil ([] { return juststem::SongJob::numAbandoned() == 0; }, 60000);
         check (juststem::SongJob::numAbandoned() == 0, "the abandoned job ends and deletes itself");
+        closeSource.deleteFile();
     }
 
     std::printf ("Closing the plug-in during Save all\n");

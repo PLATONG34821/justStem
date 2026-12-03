@@ -17,8 +17,19 @@ inline void pumpMs (int ms) { juce::MessageManager::getInstance()->runDispatchLo
 inline bool waitFor (const std::function<bool()>& ready, int timeoutMs = 2000)
 {
     const auto end = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
-    while (!ready() && juce::Time::getMillisecondCounterHiRes() < end) pumpMs (20);
-    return ready();
+    for (;;)
+    {
+        if (ready()) return true;
+        if (juce::Time::getMillisecondCounterHiRes() >= end) return false;
+        pumpMs (20);
+    }
+}
+inline void checkWaitHelpers()
+{
+    int calls = 0;
+    check (waitFor ([&] { return ++calls == 1; }, 0) && calls == 1,
+           "Readiness success is returned without evaluating a consuming predicate twice");
+    check (!waitFor ([] { return false; }, 0), "Readiness timeout returns false");
 }
 template <typename T>
 T* findChild (juce::Component& parent, const std::function<bool (T&)>& pred = {})
