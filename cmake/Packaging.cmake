@@ -63,6 +63,12 @@ function(juststem_package target)
 
     if(APPLE)
         set(contents "$<TARGET_BUNDLE_CONTENT_DIR:${target}>")
+        set(resources "${contents}/Resources")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${resources}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${r8brain_SOURCE_DIR}/LICENSE" "${resources}/r8brain-LICENSE.txt"
+            VERBATIM)
         if(JUSTSTEM_MODELS)
             add_custom_command(TARGET ${target} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources"
@@ -100,6 +106,9 @@ function(juststem_package target)
         endif()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "${binary_dir}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${model_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${r8brain_SOURCE_DIR}/LICENSE" "${model_dir}/r8brain-LICENSE.txt"
             VERBATIM)
         if(JUSTSTEM_MODELS)
             add_custom_command(TARGET ${target} POST_BUILD

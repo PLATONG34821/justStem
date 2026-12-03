@@ -198,9 +198,10 @@ int analysisSelftest()
             return x;
         };
         const int n = 48000 * 4;
-        for (double f : { 100.0, 1000.0, 10000.0, 18000.0 })
+        for (double f : { 100.0, 1000.0, 10000.0, 18000.0, 20000.0 })
         {
             const auto y = resample (sine (f, 48000, n), 48000, sampleRate);
+            check (y.size() == 4 * sampleRate, "Four seconds resample to exactly four seconds of frames");
             const auto ideal = sine (f, sampleRate, (int) y.size());
             std::vector<float> err (y.size());
             for (size_t i = 0; i < y.size(); ++i)
@@ -214,6 +215,13 @@ int analysisSelftest()
         const double rejection = 20 * std::log10 (0.5 / std::sqrt (2.0) / rms (alias, 4410, alias.size() - 4410));
         check (rejection > 70, "23 kHz tone (can't exist at 44.1 kHz) removed by " +
                                    juce::String (rejection, 1).toStdString() + " dB, no aliasing");
+
+        auto left = sine (1000.0, 8000, 320), right = sine (2000.0, 8000, 320);
+        const auto expectedLeft = resample (left, 8000, sampleRate);
+        const auto expectedRight = resample (right, 8000, sampleRate);
+        resampleStereo (left, right, 8000, sampleRate);
+        check (left.size() == 1764 && left == expectedLeft && right == expectedRight,
+               "Stereo upsampling preserves both channels and the exact frame count");
     }
 
     std::printf ("Tuning on a click track (flat spectra)\n");

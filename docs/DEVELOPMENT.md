@@ -13,7 +13,7 @@
 
 CMake downloads and SHA-256-verifies JUCE (`8.0.15`), ONNX Runtime (`1.32.0` on macOS/Linux,
 `Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FAAD2
-(`2.11.4`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
+(`2.11.4`), r8brain-free-src (`6.5`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
 
 ### 1. Prepare the models
 
@@ -190,6 +190,8 @@ writes transposed `.mid` files.
 - [Phosphor Icons](https://phosphoricons.com) (UI icons in `src/plugin/ui/ThemeCore.cpp` and `Theme.cpp`): MIT — [`resources/icons/PHOSPHOR-LICENSE.txt`](../resources/icons/PHOSPHOR-LICENSE.txt)
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear): MIT
 - [FAAD2](https://github.com/knik0/faad2): GPL-2.0-or-later (used under GPL-3.0 with AGPL-3.0)
+- [r8brain-free-src](https://github.com/avaneev/r8brain-free-src/blob/version-6.5/LICENSE) (MIT).
+  Sample rate converter designed by Aleksey Vaneev of Voxengo.
 - [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft Software License Terms (`DirectML.dll`)
 - [HT-Demucs](https://github.com/facebookresearch/demucs) / [StemSplitio ONNX export](https://huggingface.co/StemSplitio/htdemucs-6s-onnx): MIT
 - BS-RoFormer SW 6-stem ([elicwhite ONNX export](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx), MIT code): weights have no stated licence (originally rehosted as `jarredou/BS-ROFO-SW-Fixed`, `license: unknown`, now deleted); justStem treats the weights as CC-BY-NC-SA-4.0 (non-commercial use only).

@@ -32,6 +32,13 @@ FetchContent_Declare(faad2
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(faad2)
 
+# r8brain: high-quality sample-rate conversion, compiled into the plug-in.
+FetchContent_Declare(r8brain
+    URL https://codeload.github.com/avaneev/r8brain-free-src/tar.gz/refs/tags/version-6.5
+    URL_HASH SHA256=09114b9e6dc6ccee3049534bbb94a7d40a8a07fdfe86e4edce03f76078cee45d
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(r8brain)
+
 # Signalsmith Stretch (MIT): pitch shifting for Transpose. Header-only; Linear (MIT) is its FFT layer.
 FetchContent_Declare(signalsmith-linear
     URL https://github.com/Signalsmith-Audio/linear/archive/refs/tags/0.6.4.tar.gz
@@ -53,8 +60,10 @@ add_library(juststem_core STATIC
     src/core/Dsp.cpp
     src/core/PitchShift.cpp
     src/core/Resampler.cpp
-    src/core/Transcriber.cpp)
+    src/core/Transcriber.cpp
+    ${r8brain_SOURCE_DIR}/r8bbase.cpp)
 target_include_directories(juststem_core PUBLIC src/core)
+target_include_directories(juststem_core SYSTEM PRIVATE ${r8brain_SOURCE_DIR})
 target_link_libraries(juststem_core PUBLIC onnxruntime::onnxruntime PRIVATE signalsmith-stretch signalsmith-linear)
 if(WIN32)
     target_link_libraries(juststem_core PRIVATE version) # GetFileVersionInfoW: the loaded msvcp140.dll's version
