@@ -145,7 +145,7 @@ release `SHA256SUMS`) for downloaded models, `yt-dlp`, and `Deno` over HTTPS bef
 ### Audio formats
 
 justStem decodes WAV, AIFF, FLAC, Ogg Vorbis, MP3, and M4A (AAC-LC and HE-AAC, including
-YouTube's fragmented MP4 streams) via JUCE readers and FFmpeg’s MP4 demuxer and AAC decoder. FFmpeg is built into justStem.
+YouTube's fragmented MP4 streams). JUCE reads WAV, AIFF, FLAC and Ogg Vorbis. The bundled FFmpeg reads MP3 and M4A.
 Encoder delay and padding (`iTunSMPB`, MP4 edit lists, LAME/FFmpeg MP3 tags) are trimmed for
 gapless, sample-aligned stems at 44.1 kHz.
 

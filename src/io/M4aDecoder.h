@@ -22,4 +22,6 @@ bool isMp4File (const juce::File&);
     Throws std::runtime_error, also (songTooLong) for audio longer than `maxSeconds`, checked
     against the track duration and decoded sample count. */
 DecodedAudio decodeM4a (const juce::File&, double maxSeconds);
+/** Decode MPEG Layer III with FFmpeg's gapless trimming. */
+DecodedAudio decodeMp3 (const juce::File&, double maxSeconds);
 } // namespace juststem

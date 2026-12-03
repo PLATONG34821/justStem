@@ -1,4 +1,4 @@
-# Build only the components used by the local M4A reader. Static linking keeps
+# Build only the components used by the local M4A and MP3 reader. Static linking keeps
 # the plug-in bundles self-contained. Release assets include this exact source archive.
 include(ExternalProject)
 include(ProcessorCount)
@@ -59,7 +59,7 @@ ExternalProject_Add(juststem_ffmpeg_build
         --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3
         --disable-autodetect --disable-everything --disable-programs --disable-doc --disable-network
         --disable-avdevice --disable-avfilter --disable-swscale
-        --enable-demuxer=mov --enable-decoder=aac --enable-protocol=file
+        --enable-demuxer=mov,mp3 --enable-decoder=aac,mp3float --enable-protocol=file
         ${ffmpeg_platform}
     BUILD_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r -j${ffmpeg_jobs}
     INSTALL_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r install
