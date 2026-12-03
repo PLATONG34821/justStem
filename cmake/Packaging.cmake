@@ -102,6 +102,7 @@ function(juststem_package target)
 
     if(ARG_INSTALL_DIR)
         add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_INSTALL_DIR}"
             COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARG_INSTALL_DIR}/${bundle_name}"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${bundle}" "${ARG_INSTALL_DIR}/${bundle_name}"
             VERBATIM)

@@ -5,7 +5,7 @@ namespace juststem::ui
 void ChordView::setSong (SongResultPtr s)
 {
     song = std::move (s);
-    bars = song != nullptr ? song->analysis.chords.bars (song->durationSeconds) : std::vector<ChordResult::Bar> {};
+    bars = song != nullptr ? song->analysis.chords.bars (song->durationSeconds) : std::vector<ChordResult::Bar>{};
     currentBar = currentSegment = -1;
     firstRow = 0;
     setPosition (position);
@@ -30,7 +30,8 @@ void ChordView::setTranspose (int t)
 void ChordView::setPosition (double seconds)
 {
     if (song == nullptr) return;
-    const auto it = std::upper_bound (bars.begin(), bars.end(), seconds, [] (double v, const ChordResult::Bar& b) { return v < b.start; });
+    const auto it = std::upper_bound (bars.begin(), bars.end(), seconds,
+                                      [] (double v, const ChordResult::Bar& b) { return v < b.start; });
     const int bar = std::max (0, (int) (it - bars.begin()) - 1);
     const int seg = song->analysis.chords.segmentAt (seconds);
     const bool moved = std::abs (seconds - position) > 0.02;
@@ -41,7 +42,8 @@ void ChordView::setPosition (double seconds)
         const int previous = currentBar;
         currentBar = bar;
         const int row = bar / barsPerRow;
-        if (row < firstRow || row >= firstRow + visibleRows()) scrollTo (row - 1); // keep one row of context above
+        if (row < firstRow || row >= firstRow + visibleRows())
+            scrollTo (row - 1); // keep one row of context above
         else
         {
             repaintBar (previous); // its progress line goes
@@ -59,7 +61,8 @@ void ChordView::setPosition (double seconds)
     }
     else
     {
-        if (animateFrom >= 0 && juce::Time::getMillisecondCounterHiRes() - changeMs < slideMs + 50) repaint (now); // the slide
+        if (animateFrom >= 0 && juce::Time::getMillisecondCounterHiRes() - changeMs < slideMs + 50)
+            repaint (now);                  // the slide
         if (moved) repaintBar (currentBar); // its progress line
     }
 }
@@ -83,11 +86,12 @@ juce::String ChordView::name (int segment) const
 juce::String ChordView::chartText (const SongResult& s, int transpose)
 {
     const auto& a = s.analysis;
-    auto text = s.title + "\n" + "Key: " + juce::String (a.key.transposed (transpose).name())
-              + (transpose != 0 ? " (transposed " + juce::String (transpose > 0 ? "+" : "") + juce::String (transpose) + " from "
-                                      + juce::String (a.key.name()) + ")"
-                                : juce::String())
-              + (a.tempo.bpm > 0 ? "\nTempo: " + juce::String (juce::roundToInt (a.tempo.bpm)) + " BPM\n\n" : juce::String ("\n\n"));
+    auto text = s.title + "\n" + "Key: " + juce::String (a.key.transposed (transpose).name()) +
+                (transpose != 0 ? " (transposed " + juce::String (transpose > 0 ? "+" : "") + juce::String (transpose) +
+                                      " from " + juce::String (a.key.name()) + ")"
+                                : juce::String()) +
+                (a.tempo.bpm > 0 ? "\nTempo: " + juce::String (juce::roundToInt (a.tempo.bpm)) + " BPM\n\n"
+                                 : juce::String ("\n\n"));
     return text + juce::String (chordChart (a.chords, s.durationSeconds, a.key, transpose));
 }
 
@@ -129,7 +133,12 @@ void ChordView::paint (juce::Graphics& g)
         const float t = animateFrom >= 0 ? (float) juce::jlimit (0.0, 1.0, sinceChange / slideMs) : 1.0f;
         const float e = 1.0f - std::pow (1.0f - t, 3.0f); // ease out
 
-        struct Item { int segment; float size; juce::Colour colour; };
+        struct Item
+        {
+            int segment;
+            float size;
+            juce::Colour colour;
+        };
         std::vector<Item> items;
         const int count = (int) chords.segments.size();
         for (int k = -1; k <= 3; ++k)
@@ -139,7 +148,11 @@ void ChordView::paint (juce::Graphics& g)
             // Size and brightness by distance from "now"; the old and new chord trade them while sliding.
             float size = smallSize, alpha = k < 0 ? 0.35f : k == 1 ? 0.75f : k == 2 ? 0.55f : k == 3 ? 0.38f : 1.0f;
             if (k == 0) size = smallSize + (bigSize - smallSize) * e;
-            if (k == -1) { size = bigSize + (smallSize - bigSize) * e; alpha = 1.0f + (0.35f - 1.0f) * e; }
+            if (k == -1)
+            {
+                size = bigSize + (smallSize - bigSize) * e;
+                alpha = 1.0f + (0.35f - 1.0f) * e;
+            }
             items.push_back ({ s, size, (k == 0 ? Palette::text : Palette::dim).withAlpha (alpha) });
         }
 
@@ -179,7 +192,8 @@ void ChordView::paint (juce::Graphics& g)
                 {
                     g.setColour (Palette::faint.withAlpha (n < (size_t) nowIndex ? 0.5f : 0.9f));
                     g.setFont (arrowFont);
-                    g.drawSingleLineText (arrow, juce::roundToInt (ix + widths[n] + gap), juce::roundToInt (baseline - 2.0f));
+                    g.drawSingleLineText (arrow, juce::roundToInt (ix + widths[n] + gap),
+                                          juce::roundToInt (baseline - 2.0f));
                 }
             }
         }
@@ -192,15 +206,17 @@ void ChordView::paint (juce::Graphics& g)
     for (int row = firstRow; row < lastRow; ++row)
     {
         const auto first = barBounds (row * barsPerRow);
-        if (! g.clipRegionIntersects (first.withX (grid.getX()).withRight (grid.getRight()))) continue; // only what's repainted
+        if (!g.clipRegionIntersects (first.withX (grid.getX()).withRight (grid.getRight())))
+            continue; // only what's repainted
         g.setColour (Palette::faint);
         g.setFont (font (Weight::Regular, 11.0f));
-        g.drawText (juce::String (row * barsPerRow + 1), first.withX (grid.getX()).withWidth (numberW - 8), juce::Justification::centredLeft, false);
+        g.drawText (juce::String (row * barsPerRow + 1), first.withX (grid.getX()).withWidth (numberW - 8),
+                    juce::Justification::centredLeft, false);
 
         for (int b = row * barsPerRow; b < std::min ((int) bars.size(), (row + 1) * barsPerRow); ++b)
         {
             const auto cell = barBounds (b);
-            if (! g.clipRegionIntersects (cell)) continue;
+            if (!g.clipRegionIntersects (cell)) continue;
             const auto& bar = bars[(size_t) b];
             const bool current = b == currentBar;
             if (current)
@@ -223,14 +239,16 @@ void ChordView::paint (juce::Graphics& g)
                 const auto& seg = chords.segments[(size_t) s];
                 const double inBar = std::min (seg.end, bar.end) - std::max (seg.start, bar.start);
                 if (bar.segments.size() > 1 && inBar < 0.2 * (bar.end - bar.start)) continue; // slivers
-                const double f = juce::jlimit (0.0, 1.0, (std::max (seg.start, bar.start) - bar.start) / std::max (0.01, bar.end - bar.start));
+                const double f = juce::jlimit (
+                    0.0, 1.0, (std::max (seg.start, bar.start) - bar.start) / std::max (0.01, bar.end - bar.start));
                 const int x = std::max (nextFreeX, cell.getX() + 10 + (int) (inner * f));
                 const auto label = name (s);
                 const bool playing = current && s == currentSegment;
                 g.setColour (seg.chord.isNone() ? Palette::faint : playing ? Palette::accentTo : Palette::text);
                 g.setFont (font (playing ? Weight::SemiBold : Weight::Regular, 15.0f));
                 const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), label) + 10;
-                g.drawText (label, x, cell.getY(), std::min (w, cell.getRight() - x), cell.getHeight(), juce::Justification::centredLeft, true);
+                g.drawText (label, x, cell.getY(), std::min (w, cell.getRight() - x), cell.getHeight(),
+                            juce::Justification::centredLeft, true);
                 nextFreeX = x + w;
             }
         }
@@ -248,7 +266,7 @@ void ChordView::paint (juce::Graphics& g)
 
 void ChordView::mouseUp (const juce::MouseEvent& e)
 {
-    if (! grid.contains (e.getPosition()) || e.mouseWasDraggedSinceMouseDown()) return;
+    if (!grid.contains (e.getPosition()) || e.mouseWasDraggedSinceMouseDown()) return;
     for (int b = firstRow * barsPerRow; b < (int) bars.size(); ++b)
         if (barBounds (b).contains (e.getPosition()))
         {
@@ -260,7 +278,7 @@ void ChordView::mouseUp (const juce::MouseEvent& e)
 void ChordView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
 {
     if (std::abs (w.deltaY) <= std::abs (w.deltaX)) return; // a sideways swipe isn't for this view
-    if (! w.isSmooth) // a mouse wheel: a row per click
+    if (!w.isSmooth)                                        // a mouse wheel: a row per click
     {
         scrollTo (firstRow + (w.deltaY < 0 ? 1 : -1));
         return;
@@ -269,7 +287,9 @@ void ChordView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelD
     // they add up to a row's height, like dragging the grid.
     constexpr float perRow = (float) rowH * 0.5f / 256.0f;
     wheelTravel += w.deltaY;
-    for (; wheelTravel <= -perRow; wheelTravel += perRow) scrollTo (firstRow + 1);
-    for (; wheelTravel >= perRow; wheelTravel -= perRow) scrollTo (firstRow - 1);
+    for (; wheelTravel <= -perRow; wheelTravel += perRow)
+        scrollTo (firstRow + 1);
+    for (; wheelTravel >= perRow; wheelTravel -= perRow)
+        scrollTo (firstRow - 1);
 }
 } // namespace juststem::ui

@@ -19,11 +19,12 @@ std::vector<SavedSong> savedSongs()
     {
         const auto dir = entry.getFile();
         const auto info = juce::JSON::parse (dir.getChildFile ("info.json"));
-        if (! info.isObject()) continue; // not made by justStem
+        if (!info.isObject()) continue; // not made by justStem
         songs.push_back ({ info["title"].toString().isNotEmpty() ? info["title"].toString() : dir.getFileName(), dir,
                            folderSize (dir), dir.getCreationTime() });
     }
-    std::sort (songs.begin(), songs.end(), [] (const SavedSong& a, const SavedSong& b) { return a.created > b.created; });
+    std::sort (songs.begin(), songs.end(),
+               [] (const SavedSong& a, const SavedSong& b) { return a.created > b.created; });
     return songs;
 }
 
@@ -35,6 +36,7 @@ bool moveSongToTrash (const SavedSong& song)
 void clearFolder (const juce::File& dir)
 {
     for (const auto& entry : juce::RangedDirectoryIterator (dir, false, "*", juce::File::findFilesAndDirectories))
-        entry.getFile().isDirectory() ? (void) entry.getFile().deleteRecursively() : (void) entry.getFile().deleteFile();
+        entry.getFile().isDirectory() ? (void) entry.getFile().deleteRecursively()
+                                      : (void) entry.getFile().deleteFile();
 }
 } // namespace juststem::storage

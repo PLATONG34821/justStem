@@ -15,13 +15,13 @@ class Gauge final : public juce::Component
 public:
     struct State
     {
-        double fraction = -1;          // arc fill 0..1; < 0: no arc (idle)
+        double fraction = -1;           // arc fill 0..1; < 0: no arc (idle)
         int slots = 0, activeSlot = -1; // slots > 0: light one position instead of filling
         juce::String value = "--", unit, caption;
         bool operator== (const State& o) const
         {
-            return juce::exactlyEqual (fraction, o.fraction) && slots == o.slots && activeSlot == o.activeSlot
-                && value == o.value && unit == o.unit && caption == o.caption;
+            return juce::exactlyEqual (fraction, o.fraction) && slots == o.slots && activeSlot == o.activeSlot &&
+                   value == o.value && unit == o.unit && caption == o.caption;
         }
     };
     /** Repaints only when something changed (it's set many times a second while working). */
@@ -40,7 +40,10 @@ public:
 
     /** Vertical centres of the caption, value and unit lines, in the gauge's own coordinates,
         so text beside the gauge can line up with them. */
-    struct Lines { float caption, value, unit; };
+    struct Lines
+    {
+        float caption, value, unit;
+    };
     Lines lines() const;
 
 private:
@@ -80,7 +83,11 @@ class IconButton final : public juce::Button
 {
 public:
     IconButton() : juce::Button ({}) {}
-    void setIcon (juce::Path p) { icon = std::move (p); repaint(); }
+    void setIcon (juce::Path p)
+    {
+        icon = std::move (p);
+        repaint();
+    }
     void paintButton (juce::Graphics&, bool over, bool down) override;
 
 private:
@@ -169,10 +176,10 @@ private:
     int index = -1;
     juce::String name;
     const juce::Path* icon = nullptr; // rows without a player
-    juce::TextButton muteButton { "M" }, soloButton { "S" };
+    juce::TextButton muteButton{ "M" }, soloButton{ "S" };
     void updateMidiText();
     bool transposed = false;
     SegmentBar volume;
-    DragHandle drag, midi { icons::pianoKeys() };
+    DragHandle drag, midi{ icons::pianoKeys() };
 };
 } // namespace juststem::ui

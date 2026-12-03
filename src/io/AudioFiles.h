@@ -32,7 +32,8 @@ void writeFlac (const juce::File& file, const StereoAudio& audio, int bitsPerSam
 /** Write notes (and pedals) as a MIDI file (replacing it), at `bpm` (120 when unknown) so the notes sit
     on the song's beats in a DAW set to the song's tempo. `program` is the General MIDI instrument
     (0-based) the DAW plays it with. Throws std::runtime_error. */
-void writeMidi (const juce::File& file, const Transcription& notes, double bpm, const juce::String& trackName, int program);
+void writeMidi (const juce::File& file, const Transcription& notes, double bpm, const juce::String& trackName,
+                int program);
 
 /** Copy a MIDI file with every note moved by `semitones`; notes pushed outside the MIDI range are
     left out. Throws std::runtime_error. */

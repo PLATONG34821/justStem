@@ -7,7 +7,7 @@ namespace juststem
 void StemPlayer::prepare (double rate, int maxBlock)
 {
     const juce::SpinLock::ScopedLockType sl (songLock);
-    if (! std::isfinite (rate) || rate <= 0.0 || maxBlock <= 0)
+    if (!std::isfinite (rate) || rate <= 0.0 || maxBlock <= 0)
     {
         preparedBlock = 0;
         return;
@@ -63,8 +63,9 @@ void StemPlayer::setSong (SongResultPtr s)
 float StemPlayer::targetGain (int i) const
 {
     bool anySolo = false;
-    for (auto& s : solo) anySolo |= s.load();
-    if (mute[(size_t) i] || (anySolo && ! solo[(size_t) i])) return 0.0f;
+    for (auto& s : solo)
+        anySolo |= s.load();
+    if (mute[(size_t) i] || (anySolo && !solo[(size_t) i])) return 0.0f;
     return volume[(size_t) i];
 }
 
@@ -111,7 +112,8 @@ void StemPlayer::fillResampled (int numOut)
     }
     else
     {
-        for (int i = 0; i < numStems; ++i) currentGain[(size_t) i] = targetGain (i);
+        for (int i = 0; i < numStems; ++i)
+            currentGain[(size_t) i] = targetGain (i);
     }
     const int used = interpL.process (ratio, mixL.data(), out.getWritePointer (0), numOut);
     interpR.process (ratio, mixR.data(), out.getWritePointer (1), numOut);
@@ -123,8 +125,8 @@ void StemPlayer::renderBlock (int numOut)
     fillResampled (numOut);
     if (shiftedBy != 0)
     {
-        const float* ins[] { out.getReadPointer (0), out.getReadPointer (1) };
-        float* outs[] { shifted.getWritePointer (0), shifted.getWritePointer (1) };
+        const float* ins[]{ out.getReadPointer (0), out.getReadPointer (1) };
+        float* outs[]{ shifted.getWritePointer (0), shifted.getWritePointer (1) };
         shifter.process (ins, outs, numOut);
         out.copyFrom (0, 0, shifted, 0, 0, numOut);
         out.copyFrom (1, 0, shifted, 1, 0, numOut);
@@ -180,13 +182,14 @@ void StemPlayer::captureFade()
 void StemPlayer::primeShifter (juce::int64 targetPos)
 {
     targetPos = juce::jlimit<juce::int64> (0, length.load(), targetPos);
-    for (int i = 0; i < numStems; ++i) currentGain[(size_t) i] = targetGain (i);
+    for (int i = 0; i < numStems; ++i)
+        currentGain[(size_t) i] = targetGain (i);
     interpL.reset();
     interpR.reset();
     shifter.reset();
     position = targetPos;
-    const float* ins[] { out.getReadPointer (0), out.getReadPointer (1) };
-    float* outs[] { shifted.getWritePointer (0), shifted.getWritePointer (1) };
+    const float* ins[]{ out.getReadPointer (0), out.getReadPointer (1) };
+    float* outs[]{ shifted.getWritePointer (0), shifted.getWritePointer (1) };
     for (int left = shifter.latency(); left > 0;)
     {
         const int step = std::min (left, preparedBlock);
@@ -201,22 +204,24 @@ void StemPlayer::primeShifter (juce::int64 targetPos)
 void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
 {
     const juce::SpinLock::ScopedTryLockType sl (songLock);
-    if (! sl.isLocked() || song == nullptr || preparedBlock <= 0) return;
+    if (!sl.isLocked() || song == nullptr || preparedBlock <= 0) return;
 
     const juce::int64 len = length;
     const bool active = followHost ? (hostSeconds >= 0) : playing.load();
     juce::int64 audible = std::clamp<juce::int64> (position.load() - readAhead.load(), 0, len);
     const int t = transpose;
     const double s = seekRequest.exchange (-1);
-    const bool hostJump = followHost && active
-                          && ((t != 0 && (shiftedBy == 0 || ! primed)) || std::abs ((juce::int64) (hostSeconds * sampleRate) - audible) > 2048);
-    const bool stopping = ! active && wasActive;
+    const bool hostJump = followHost && active &&
+                          ((t != 0 && (shiftedBy == 0 || !primed)) ||
+                           std::abs ((juce::int64) (hostSeconds * sampleRate) - audible) > 2048);
+    const bool stopping = !active && wasActive;
     const bool jumping = active && wasActive && (s >= 0 || hostJump || (t == 0 && shiftedBy != 0));
     if ((stopping || jumping) && (shiftedBy == 0 || primed))
         captureFade();
-    else if (active && ! wasActive)
+    else if (active && !wasActive)
     {
-        for (int i = 0; i < numStems; ++i) currentGain[(size_t) i] = targetGain (i);
+        for (int i = 0; i < numStems; ++i)
+            currentGain[(size_t) i] = targetGain (i);
         if (fadePos < fadeLen)
         {
             std::move (fadeL.begin() + fadePos, fadeL.begin() + fadeLen, fadeL.begin());
@@ -260,13 +265,19 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
     if (followHost && active)
     {
         const auto want = (juce::int64) (hostSeconds * sampleRate);
-        if ((shiftedBy != 0 && ! primed) || std::abs (want - audible) > 2048)
+        if ((shiftedBy != 0 && !primed) || std::abs (want - audible) > 2048)
         {
             audible = std::max<juce::int64> (0, want);
             if (shiftedBy != 0)
             {
-                if (audible < len) needPrime = true;
-                else { position = audible; readAhead = 0; primed = true; }
+                if (audible < len)
+                    needPrime = true;
+                else
+                {
+                    position = audible;
+                    readAhead = 0;
+                    primed = true;
+                }
             }
             else
             {
@@ -290,8 +301,8 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
             interpR.reset();
         }
     }
-    if (active && ! wasActive && shiftedBy != 0 && ! primed) needPrime = true;
-    if (! active && wasActive)
+    if (active && !wasActive && shiftedBy != 0 && !primed) needPrime = true;
+    if (!active && wasActive)
     {
         position = audible;
         readAhead = 0;
@@ -300,7 +311,7 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
         interpR.reset();
     }
     wasActive = active;
-    if (! active)
+    if (!active)
     {
         if (fadePos < fadeLen)
         {
@@ -326,7 +337,7 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
     // size, so the scratch buffers are never overrun or reallocated here.
     const int numOut = buffer.getNumSamples();
     for (int done = 0; done < numOut; done += preparedBlock)
-        if (! render (buffer, done, std::min (preparedBlock, numOut - done))) break;
+        if (!render (buffer, done, std::min (preparedBlock, numOut - done))) break;
 }
 
 bool StemPlayer::render (juce::AudioBuffer<float>& buffer, int start, int numOut)
@@ -334,7 +345,7 @@ bool StemPlayer::render (juce::AudioBuffer<float>& buffer, int start, int numOut
     const juce::int64 len = length, pos = position, endPos = len + readAhead.load();
     if (pos >= endPos)
     {
-        if (! followHost)
+        if (!followHost)
         {
             playing = false;
             position = len;
@@ -369,7 +380,7 @@ bool StemPlayer::render (juce::AudioBuffer<float>& buffer, int start, int numOut
         buffer.addFrom (0, start, out, 0, 0, numOut, 0.5f);
         buffer.addFrom (0, start, out, 1, 0, numOut, 0.5f);
     }
-    if (! followHost && position.load() >= endPos)
+    if (!followHost && position.load() >= endPos)
     {
         playing = false;
         position = len;

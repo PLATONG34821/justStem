@@ -1,3 +1,4 @@
+# Shared by the just plug-ins: edit justAudio/shared/.github/workflows/notify-justaudio.yml, then run python3 shared/sync.py.
 name: Notify justAudio
 
 on:

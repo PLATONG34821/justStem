@@ -8,43 +8,9 @@ if(APPLE)
 endif()
 project(justStem VERSION 0.0.9 LANGUAGES ${JUSTSTEM_LANGUAGES})
 
-# Windows: the C++ runtime is linked in (/MT), so justStem doesn't need the Visual C++ Redistributable
-# installed, and an older one the DAW loaded can't affect it. Set before any target, JUCE's and faad's too.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+include(cmake/SuiteSetup.cmake)
+include(cmake/SuiteTargets.cmake)
 
-# windows.h defines min/max macros, which break std::min/std::max calls throughout the code.
-if(WIN32)
-    add_compile_definitions(NOMINMAX)
-endif()
-
-# Export only the plug-in entry points (JUCE marks them explicitly). Without this the binary exports thousands
-# of JUCE symbols, and in a JUCE-based host (or next to other JUCE plug-ins) dyld can bind them to the other
-# copy of JUCE and crash.
-set(CMAKE_C_VISIBILITY_PRESET hidden)
-set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-set(CMAKE_OBJC_VISIBILITY_PRESET hidden)
-set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
-set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# Static libraries (juststem_core, faad) are linked into the shared plug-in on Linux; they need -fPIC.
-# Likely cause of the Linux CI failure "final link failed: bad value" (not reproduced locally; see CI).
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
-    # Apple Silicon only: Microsoft ships ONNX Runtime for macOS arm64 only.
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architecture")
-endif()
-
-include(FetchContent)
-# JUCE 8.0.15 (commit 91ad83ae34a81e0833b1a2b0866f54846370ae53), checked like the other downloads:
-# a git tag can be moved, the hash can't.
-FetchContent_Declare(JUCE
-    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.15.tar.gz
-    URL_HASH SHA256=0eafd736286c6e7bb6958d79fce18d42cb654b8e231890d327b7cece379bd156
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(JUCE)
 
 include(cmake/OnnxRuntime.cmake)
 include(cmake/Packaging.cmake)
@@ -92,7 +58,7 @@ if(APPLE)
     target_link_libraries(juststem_core PUBLIC "-framework CoreML" "-framework Foundation")
 endif()
 if(MSVC)
-    target_compile_options(juststem_core PRIVATE /W4 /utf-8 /bigobj) # bigobj: Signalsmith templates
+    target_compile_options(juststem_core PRIVATE /W4 /bigobj) # bigobj: Signalsmith templates
 else()
     target_compile_options(juststem_core PRIVATE -Wall -Wextra)
 endif()
@@ -117,30 +83,20 @@ set(JUSTSTEM_PLUGIN_SOURCES
     src/plugin/ui/SaveStems.cpp
     src/plugin/ui/SongTitle.cpp
     src/plugin/ui/StoragePanel.cpp
+    src/plugin/ui/ThemeCore.cpp
     src/plugin/ui/Theme.cpp
     src/plugin/ui/UpdatePopup.cpp
     src/plugin/ui/Widgets.cpp)
 
 # Inter (SIL Open Font License), embedded so the UI looks the same on every OS.
-juce_add_binary_data(juststem_fonts SOURCES
-    resources/fonts/Inter-ExtraLight.ttf
-    resources/fonts/Inter-Light.ttf
-    resources/fonts/Inter-Regular.ttf
-    resources/fonts/Inter-SemiBold.ttf)
+juststem_add_fonts(juststem_fonts)
 
 # Settings shared by every JUCE target. The plug-in needs them PUBLIC (JUCE's format wrappers
 # must see the same configuration); the developer tools use PRIVATE. After `scope`: the JUCE modules
 # the target needs besides juce_cryptography (the src/io layer's), e.g. juce::juce_audio_utils for a UI.
-function(juststem_juce_settings target scope)
-    # JUCE_USE_CURL is set by JUCE from each target's NEEDS_CURL (Linux only).
-    target_compile_definitions(${target} ${scope} JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1
-        JUSTSTEM_VERSION="${PROJECT_VERSION}") # for the update check
-    target_link_libraries(${target} PRIVATE
-        juststem_core
-        juce::juce_cryptography
-        ${ARGN}
-        faad)
-endfunction()
+set(JUSTSTEM_ENABLE_MP3 ON)
+set(JUSTSTEM_EXTRA_LIBRARIES juce::juce_cryptography faad)
+
 
 # ---------------------------------------------------------------- the plug-in
 set(JUSTSTEM_FORMATS VST3 Standalone)
@@ -152,7 +108,7 @@ juce_add_plugin(justStem
     COMPANY_NAME "just"               # the family's name in DAWs, shared with justComp (IDs below unchanged)
     BUNDLE_ID "com.juststem.juststem"
     PLUGIN_MANUFACTURER_CODE Cvtl
-    PLUGIN_CODE Ctst
+    PLUGIN_CODE Ctst                  # predates the J<letter>NN scheme (CONVENTIONS.md); kept, or saved sessions lose the plug-in
     FORMATS ${JUSTSTEM_FORMATS}
     PRODUCT_NAME "justStem"
     IS_SYNTH FALSE
@@ -176,10 +132,19 @@ target_link_libraries(justStem PUBLIC
 
 # Install for the current user where DAWs look. Windows' VST3 folder (Program Files\Common Files\VST3)
 # needs admin rights, so there the bundle is left in the build folder to copy by hand.
-if(APPLE)
+option(JUSTSTEM_INSTALL_PLUGINS "Install built plug-ins into the user's plug-in folders after building" ON)
+set(juststem_install OFF)
+if(JUSTSTEM_INSTALL_PLUGINS AND DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+    set(juststem_install ON)
+endif()
+
+if(APPLE AND juststem_install)
     juststem_package(justStem_VST3 INSTALL_DIR "$ENV{HOME}/Library/Audio/Plug-Ins/VST3")
     juststem_package(justStem_AU INSTALL_DIR "$ENV{HOME}/Library/Audio/Plug-Ins/Components")
-elseif(WIN32)
+elseif(APPLE)
+    juststem_package(justStem_VST3)
+    juststem_package(justStem_AU)
+elseif(WIN32 OR NOT juststem_install)
     juststem_package(justStem_VST3)
 else()
     juststem_package(justStem_VST3 INSTALL_DIR "$ENV{HOME}/.vst3")

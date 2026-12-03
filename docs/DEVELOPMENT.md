@@ -103,7 +103,8 @@ src/io/        Files and the outside world (JUCE).
   M4aDecoder.*   M4A / MP4 reader (classic and fragmented) + FAAD2 AAC decoding
   YouTube.*      download a video's audio with yt-dlp
   ToolInstaller.* download and verify yt-dlp, Deno, the HQ AI model and the MIDI model
-  AppPaths.h     where files are stored
+  AppPaths.h     where files are stored (on top of SupportPaths.h)
+  SupportPaths.h the support folder and JUSTSTEM_DATA_DIR, shared with the other just plug-ins
 src/plugin/    The plug-in.
   PluginProcessor.*  audio pass-through + stem preview, runs song jobs, saves state
   PluginEditor.*     the window
@@ -232,3 +233,11 @@ stems + instrumental + full mix to a new folder, three stems at a time (about 4 
   on the MAESTRO dataset, which is CC-BY-NC-SA-4.0; whether that limits the weights is unsettled.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and [Deno](https://deno.com) (MIT),
   downloaded at runtime, not bundled
+
+## Shared files
+
+Some files are the same in every just plug-in and come from the [justAudio](https://github.com/PLATONG34821/justAudio)
+repository's `shared/` folder (each starts with a comment saying so): the update check, `SupportPaths.h`,
+`tools/Check.h`, `.editorconfig`, `.clang-format` and the justAudio notify workflow, among others. Change them
+there and run `python3 shared/sync.py`, so the plug-ins stay alike. The suite's naming, plug-in codes and
+saved-state rules are in justAudio's `CONVENTIONS.md`.

@@ -15,8 +15,14 @@ UpdatePopup::UpdatePopup (const juce::String& v) : version (v)
     // Download is filled in the gauge's light blue, like the Update pill in the top bar.
     downloadButton.setColour (juce::TextButton::buttonColourId, Palette::accentTo);
     downloadButton.setColour (juce::TextButton::textColourOffId, Palette::bgBottom);
-    laterButton.onClick = [this] { if (onLater) onLater(); };
-    downloadButton.onClick = [this] { if (onDownload) onDownload(); };
+    laterButton.onClick = [this]
+    {
+        if (onLater) onLater();
+    };
+    downloadButton.onClick = [this]
+    {
+        if (onDownload) onDownload();
+    };
     addAndMakeVisible (laterButton);
     addAndMakeVisible (downloadButton);
 }
@@ -42,8 +48,8 @@ void UpdatePopup::paint (juce::Graphics& g)
     r.removeFromTop (6);
     g.setColour (Palette::dim);
     g.setFont (font (Weight::Regular, 13.0f));
-    g.drawFittedText ("Download it from GitHub and replace the plug-in. Your songs are kept.",
-                      r.removeFromTop (40), juce::Justification::topLeft, 2, 1.0f);
+    g.drawFittedText ("Download it from GitHub and replace the plug-in. Your songs are kept.", r.removeFromTop (40),
+                      juce::Justification::topLeft, 2, 1.0f);
 }
 
 void UpdatePopup::resized()
@@ -56,7 +62,7 @@ void UpdatePopup::resized()
 
 void UpdatePopup::mouseDown (const juce::MouseEvent& e)
 {
-    if (! card().contains (e.getPosition()) && onLater) onLater(); // click outside: Later
+    if (!card().contains (e.getPosition()) && onLater) onLater(); // click outside: Later
 }
 
 bool UpdatePopup::keyPressed (const juce::KeyPress& key)

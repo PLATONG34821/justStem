@@ -1,3 +1,4 @@
+// Shared by the just plug-ins: edit justAudio/shared/tools/host_test.cpp, then run python3 shared/sync.py.
 // host_test: loads the INSTALLED plug-in (VST3, and AU on macOS) through JUCE's real plug-in hosting (the
 // layer DAWs use) and runs the DAW checks every just plug-in must pass:
 //   - it loads in each format, and the formats expose the same parameters
@@ -9,33 +10,26 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "Check.h"
 #include <cmath>
 #include <cstdio>
 
 namespace
 {
-int failures = 0;
-
-void check (bool ok, const juce::String& what)
-{
-    std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.toRawUTF8());
-    std::fflush (stdout);
-    if (! ok) ++failures;
-}
 
 void pumpMs (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
 juce::File installedVst3()
 {
     const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
-   #if JUCE_MAC
+#if JUCE_MAC
     return home.getChildFile ("Library/Audio/Plug-Ins/VST3/" HOST_TEST_PLUGIN ".vst3");
-   #elif JUCE_WINDOWS
+#elif JUCE_WINDOWS
     return juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory)
         .getChildFile ("Common Files/VST3/" HOST_TEST_PLUGIN ".vst3");
-   #else
+#else
     return home.getChildFile (".vst3/" HOST_TEST_PLUGIN ".vst3");
-   #endif
+#endif
 }
 
 std::unique_ptr<juce::AudioPluginInstance> load (juce::AudioPluginFormatManager& fm, const juce::String& formatName,
@@ -43,13 +37,11 @@ std::unique_ptr<juce::AudioPluginInstance> load (juce::AudioPluginFormatManager&
 {
     for (auto* format : fm.getFormats())
     {
-        if (format->getName() != formatName)
-            continue;
+        if (format->getName() != formatName) continue;
         juce::OwnedArray<juce::PluginDescription> types;
         format->findAllTypesForFile (types, formatName == "AudioUnit" ? juce::String (HOST_TEST_AU_ID)
                                                                       : installedVst3().getFullPathName());
-        if (types.isEmpty())
-            continue;
+        if (types.isEmpty()) continue;
         juce::String err;
         if (auto inst = fm.createPluginInstance (*types[0], sr, block, err))
         {
@@ -92,8 +84,7 @@ juce::Array<juce::AudioProcessorParameter*> ownParams (juce::AudioPluginInstance
     for (auto* prm : p.getParameters())
     {
         const auto name = prm->getName (64);
-        if (prm == p.getBypassParameter() || name.startsWith ("MIDI CC ") || name == "Program")
-            continue;
+        if (prm == p.getBypassParameter() || name.startsWith ("MIDI CC ") || name == "Program") continue;
         out.add (prm);
     }
     return out;
@@ -103,7 +94,8 @@ juce::StringArray paramValues (juce::AudioPluginInstance& p)
 {
     juce::StringArray s;
     for (auto* prm : ownParams (p))
-        s.add (prm->getName (64) + " = " + prm->getCurrentValueAsText()); // as the host shows it: steps and choices snapped
+        s.add (prm->getName (64) + " = " +
+               prm->getCurrentValueAsText()); // as the host shows it: steps and choices snapped
     return s;
 }
 } // namespace
@@ -116,12 +108,13 @@ int main()
     constexpr double sr = 48000.0;
     constexpr int block = 512;
 
-    juce::StringArray formats { "VST3" };
-   #if JUCE_MAC
+    juce::StringArray formats{ "VST3" };
+#if JUCE_MAC
     formats.add ("AudioUnit");
-   #endif
+#endif
 
-    int firstParamCount = -1;
+    juce::StringArray firstParamNames;
+    bool haveReference = false;
     for (const auto& fmt : formats)
     {
         std::printf ("%s\n", fmt.toRawUTF8());
@@ -129,9 +122,23 @@ int main()
         check (p != nullptr, "loads through JUCE's " + fmt + " host");
         if (p == nullptr) continue;
 
-        const int params = ownParams (*p).size();
-        if (firstParamCount < 0) firstParamCount = params;
-        check (params == firstParamCount, juce::String (params) + " parameters, same in every format");
+        juce::StringArray names;
+        for (auto* param : ownParams (*p)) names.add (param->getName (256));
+        // Native parameter IDs determine enumeration order in AU; it need not match VST3.
+        // Sorting preserves duplicate counts, so missing/extra parameters still fail.
+        names.sort (false);
+        if (!haveReference)
+        {
+            firstParamNames = names;
+            haveReference = true;
+        }
+        check (names == firstParamNames, "Parameter names and counts match across formats");
+        if (names != firstParamNames)
+        {
+            std::printf ("    reference: %s\n    actual: %s\n",
+                         firstParamNames.joinIntoString (" | ").toRawUTF8(),
+                         names.joinIntoString (" | ").toRawUTF8());
+        }
 
         // 1. Audio through it, latency stable while it runs
         const bool finite = runNoise (*p, sr, block, 3.0);
@@ -140,11 +147,12 @@ int main()
         runNoise (*p, sr, block, 1.0);
         pumpMs (100);
         check (finite, "3 s of noise give finite output");
-        check (lat >= 0 && p->getLatencySamples() == lat, "Host sees a steady latency (" + juce::String (lat) + " smp)");
+        check (lat >= 0 && p->getLatencySamples() == lat,
+               "Host sees a steady latency (" + juce::String (lat) + " smp)");
 
         // 2. Session recall: move every parameter off its default, save, reload into a fresh instance
         for (auto* prm : ownParams (*p))
-            if (prm->isAutomatable() && ! prm->isMetaParameter())
+            if (prm->isAutomatable() && !prm->isMetaParameter())
                 prm->setValueNotifyingHost (std::fmod (prm->getDefaultValue() + 0.37f, 1.0f));
         runNoise (*p, sr, block, 0.5);
         pumpMs (200);
@@ -153,6 +161,7 @@ int main()
         check (state.getSize() > 0, "Saves a non-empty state (" + juce::String ((int) state.getSize()) + " bytes)");
 
         auto q = load (fm, fmt, sr, block);
+        check (q != nullptr, "A fresh instance loads for session recall");
         if (q != nullptr)
         {
             q->setStateInformation (state.getData(), (int) state.getSize());
@@ -168,12 +177,16 @@ int main()
         }
 
         // 3. Editor through the wrapper
+        check (p->hasEditor(), "Plug-in exposes its editor");
         if (p->hasEditor())
         {
-            std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditorIfNeeded());
+            std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditorAndMakeActive());
             pumpMs (300);
             check (ed != nullptr && ed->getWidth() > 0 && ed->getHeight() > 0,
-                   "Editor opens (" + (ed ? juce::String (ed->getWidth()) + " x " + juce::String (ed->getHeight()) : juce::String ("none")) + ")");
+                   "Editor opens (" +
+                       (ed ? juce::String (ed->getWidth()) + " x " + juce::String (ed->getHeight())
+                           : juce::String ("none")) +
+                       ")");
             ed.reset();
             pumpMs (100);
         }
@@ -182,6 +195,5 @@ int main()
         pumpMs (200);
     }
 
-    std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (juce::String (failures) + " FAILED").toRawUTF8());
-    return failures == 0 ? 0 : 1;
+    return finishChecks();
 }

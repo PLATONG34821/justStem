@@ -28,8 +28,8 @@ private:
     juce::Rectangle<int> card() const;
 
     const juce::String version;
-    PillButton laterButton { "Later" };
-    PillButton downloadButton { "Download", icons::download() };
+    PillButton laterButton{ "Later" };
+    PillButton downloadButton{ "Download", icons::download() };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UpdatePopup)
 };

@@ -19,9 +19,12 @@ class StemPlayer
 public:
     StemPlayer()
     {
-        for (auto& v : volume) v = 1.0f;
-        for (auto& m : mute) m = false;
-        for (auto& s : solo) s = false;
+        for (auto& v : volume)
+            v = 1.0f;
+        for (auto& m : mute)
+            m = false;
+        for (auto& s : solo)
+            s = false;
     }
 
     /** Message thread, before playback (prepareToPlay). */
@@ -39,9 +42,15 @@ public:
     // ---- controls (any thread)
     void setPlaying (bool p) { playing = p; }
     bool isPlaying() const { return playing; }
-    void setFollowHost (bool f) { if (followHost.exchange (f) != f && onSettingChanged) onSettingChanged(); }
+    void setFollowHost (bool f)
+    {
+        if (followHost.exchange (f) != f && onSettingChanged) onSettingChanged();
+    }
     bool followsHost() const { return followHost; }
-    void seek (double seconds) { if (std::isfinite (seconds)) seekRequest = std::clamp (seconds, 0.0, 1e9); }
+    void seek (double seconds)
+    {
+        if (std::isfinite (seconds)) seekRequest = std::clamp (seconds, 0.0, 1e9);
+    }
     /** Where the listener is: playback reads ahead of this by the pitch shifter's delay. */
     double positionSeconds() const
     {
@@ -56,10 +65,16 @@ public:
     void setVolume (int stem, float v)
     {
         v = std::isfinite (v) ? juce::jlimit (0.0f, maxVolume, v) : 1.0f;
-        if (! juce::exactlyEqual (volume[(size_t) stem].exchange (v), v) && onSettingChanged) onSettingChanged();
+        if (!juce::exactlyEqual (volume[(size_t) stem].exchange (v), v) && onSettingChanged) onSettingChanged();
     }
-    void setMute (int stem, bool m) { if (mute[(size_t) stem].exchange (m) != m && onSettingChanged) onSettingChanged(); }
-    void setSolo (int stem, bool s) { if (solo[(size_t) stem].exchange (s) != s && onSettingChanged) onSettingChanged(); }
+    void setMute (int stem, bool m)
+    {
+        if (mute[(size_t) stem].exchange (m) != m && onSettingChanged) onSettingChanged();
+    }
+    void setSolo (int stem, bool s)
+    {
+        if (solo[(size_t) stem].exchange (s) != s && onSettingChanged) onSettingChanged();
+    }
     float getVolume (int stem) const { return volume[(size_t) stem]; }
     bool getMute (int stem) const { return mute[(size_t) stem]; }
     bool getSolo (int stem) const { return solo[(size_t) stem]; }
@@ -82,18 +97,18 @@ private:
     SongResultPtr song; // guarded by songLock; only ever released on the message thread
 
     double hostRate = 44100;
-    int preparedBlock = 0;                    // maxBlock from prepare(); 0 before it
-    std::atomic<bool> playing { false }, followHost { false };
-    std::atomic<double> seekRequest { -1 };
-    std::atomic<juce::int64> position { 0 }, length { 0 };
-    std::atomic<juce::int64> readAhead { 0 }; // 44.1 kHz samples; the shifter's delay while it's on
-    std::atomic<int> transpose { 0 };
+    int preparedBlock = 0; // maxBlock from prepare(); 0 before it
+    std::atomic<bool> playing{ false }, followHost{ false };
+    std::atomic<double> seekRequest{ -1 };
+    std::atomic<juce::int64> position{ 0 }, length{ 0 };
+    std::atomic<juce::int64> readAhead{ 0 }; // 44.1 kHz samples; the shifter's delay while it's on
+    std::atomic<int> transpose{ 0 };
     PitchShifter shifter;
-    int shiftedBy = 0;                        // audio thread: the transpose the shifter is set to
+    int shiftedBy = 0; // audio thread: the transpose the shifter is set to
     bool wasActive = false, primed = false;
     std::array<std::atomic<float>, numStems> volume;
     std::array<std::atomic<bool>, numStems> mute, solo;
-    std::array<float, numStems> currentGain {};
+    std::array<float, numStems> currentGain{};
 
     std::vector<float> mixL, mixR;   // 44.1 kHz scratch
     std::vector<float> fadeL, fadeR; // ~4 ms de-click tail at hostRate

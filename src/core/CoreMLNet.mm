@@ -22,7 +22,8 @@ NSString* ns (const std::string& s) { return [NSString stringWithUTF8String:s.c_
 NSURL* compiledModel (const std::string& package, const std::string& cacheFolder)
 {
     auto* files = NSFileManager.defaultManager;
-    NSURL* compiled = [NSURL fileURLWithPath:[ns (cacheFolder) stringByAppendingPathComponent:@"model.mlmodelc"] isDirectory:YES];
+    NSURL* compiled = [NSURL fileURLWithPath:[ns (cacheFolder) stringByAppendingPathComponent:@"model.mlmodelc"]
+                                 isDirectory:YES];
     if ([files fileExistsAtPath:compiled.path]) return compiled;
 
     NSError* error = nil;
@@ -33,7 +34,7 @@ NSURL* compiledModel (const std::string& package, const std::string& cacheFolder
 #pragma clang diagnostic pop
     if (built == nil) fail ("Core ML couldn't compile the model", error);
     // Another plug-in (AU, VST3, standalone) may have compiled the same model meanwhile.
-    if (! [files moveItemAtURL:built toURL:compiled error:&error] && ! [files fileExistsAtPath:compiled.path])
+    if (![files moveItemAtURL:built toURL:compiled error:&error] && ![files fileExistsAtPath:compiled.path])
         fail ("Core ML couldn't save the compiled model", error);
     [files removeItemAtURL:built error:nil];
     return compiled;
@@ -47,14 +48,19 @@ struct CoreMLNet::Impl
 
 CoreMLNet::CoreMLNet (const std::string& package, const std::string& cacheFolder) : impl (std::make_unique<Impl>())
 {
-    if (@available (macOS 13.0, *)) {} // the models are built for macOS 13 (ML programs, getBytesWithHandler)
-    else throw std::runtime_error ("Core ML models need macOS 13 or later");
+    if (@available (macOS 13.0, *))
+    {
+    } // the models are built for macOS 13 (ML programs, getBytesWithHandler)
+    else
+        throw std::runtime_error ("Core ML models need macOS 13 or later");
     @autoreleasepool
     {
         auto* config = [[MLModelConfiguration alloc] init];
         config.computeUnits = MLComputeUnitsAll;
         NSError* error = nil;
-        impl->model = [MLModel modelWithContentsOfURL:compiledModel (package, cacheFolder) configuration:config error:&error];
+        impl->model = [MLModel modelWithContentsOfURL:compiledModel (package, cacheFolder)
+                                        configuration:config
+                                                error:&error];
         if (impl->model == nil) fail ("Core ML couldn't load the model", error);
     }
 }
@@ -76,8 +82,12 @@ void CoreMLNet::run (float* input, const std::vector<int64_t>& shape, const std:
             stride *= *it;
         }
         NSError* error = nil;
-        auto* array = [[MLMultiArray alloc] initWithDataPointer:input shape:dims dataType:MLMultiArrayDataTypeFloat32
-                                                        strides:strides deallocator:nil error:&error];
+        auto* array = [[MLMultiArray alloc] initWithDataPointer:input
+                                                          shape:dims
+                                                       dataType:MLMultiArrayDataTypeFloat32
+                                                        strides:strides
+                                                    deallocator:nil
+                                                          error:&error];
         if (array == nil) fail ("Core ML couldn't take the input", error);
         NSString* inputName = impl->model.modelDescription.inputDescriptionsByName.allKeys.firstObject;
         auto* features = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ inputName : array } error:&error];
@@ -106,23 +116,26 @@ void CoreMLNet::run (float* input, const std::vector<int64_t>& shape, const std:
                 float* dst = outputs[i].data(); // a block copies what it captures: a pointer, not the vector
                 // The GPU and Neural Engine can pad rows, so the output is copied row by row along its strides.
                 [out getBytesWithHandler:^(const void* bytes, NSInteger) {
-                    const auto* src = static_cast<const float*> (bytes);
-                    const auto row = (size_t) n[rank - 1];
-                    const bool packed = st[rank - 1] == 1;
-                    std::vector<int64_t> at (rank, 0);
-                    for (size_t done = 0; done < count; done += row)
-                    {
-                        int64_t offset = 0;
-                        for (size_t d = 0; d + 1 < rank; ++d) offset += at[d] * st[d];
-                        if (packed) std::memcpy (dst + done, src + offset, row * sizeof (float));
-                        else
-                            for (size_t j = 0; j < row; ++j) dst[done + j] = src[offset + (int64_t) j * st[rank - 1]];
-                        for (size_t d = rank - 1; d-- > 0;) // next row: carry through the outer dimensions
-                        {
-                            if (++at[d] < n[d]) break;
-                            at[d] = 0;
-                        }
-                    }
+                  const auto* src = static_cast<const float*> (bytes);
+                  const auto row = (size_t) n[rank - 1];
+                  const bool packed = st[rank - 1] == 1;
+                  std::vector<int64_t> at (rank, 0);
+                  for (size_t done = 0; done < count; done += row)
+                  {
+                      int64_t offset = 0;
+                      for (size_t d = 0; d + 1 < rank; ++d)
+                          offset += at[d] * st[d];
+                      if (packed)
+                          std::memcpy (dst + done, src + offset, row * sizeof (float));
+                      else
+                          for (size_t j = 0; j < row; ++j)
+                              dst[done + j] = src[offset + (int64_t) j * st[rank - 1]];
+                      for (size_t d = rank - 1; d-- > 0;) // next row: carry through the outer dimensions
+                      {
+                          if (++at[d] < n[d]) break;
+                          at[d] = 0;
+                      }
+                  }
                 }];
             }
         }

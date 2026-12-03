@@ -17,10 +17,10 @@
       stems       tabs: one row per stem (mute, solo, volume, drag-to-DAW), or the chords
       player bar  play, seek, time, Follow DAW (only with a song open) */
 class justStemEditor final : public juce::AudioProcessorEditor,
-                               public juce::DragAndDropContainer,
-                               public juce::FileDragAndDropTarget,
-                               private juce::ChangeListener,
-                               private juce::Timer
+                             public juce::DragAndDropContainer,
+                             public juce::FileDragAndDropTarget,
+                             private juce::ChangeListener,
+                             private juce::Timer
 {
 public:
     explicit justStemEditor (justStemProcessor&);
@@ -33,8 +33,16 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
-    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint(); }
-    void fileDragExit (const juce::StringArray&) override { dropHover = false; repaint(); }
+    void fileDragEnter (const juce::StringArray&, int, int) override
+    {
+        dropHover = true;
+        repaint();
+    }
+    void fileDragExit (const juce::StringArray&) override
+    {
+        dropHover = false;
+        repaint();
+    }
     void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
@@ -65,37 +73,41 @@ private:
     juce::Rectangle<int> mixesBox; // behind the Full mix and Instrumental rows
 
     juce::TextEditor linkBox;
-    juststem::ui::PillButton chooseButton { {}, juststem::ui::icons::fileImport() };
-    juststem::ui::PillButton splitButton { {}, juststem::ui::icons::split() };
-    juststem::ui::PillButton cancelButton { {}, juststem::ui::icons::close() };
-    juststem::ui::PillButton pasteButton { {}, juststem::ui::icons::paste() }; // DAWs often keep Cmd/Ctrl+V for themselves
-    juststem::ui::PillButton newSongButton { {}, juststem::ui::icons::plus() };
-    juststem::ui::PillButton closeInputButton { {}, juststem::ui::icons::close() };
-    juststem::ui::PillButton hqToggle { "HQ" }; // on/off; downloads BS-RoFormer on first use when not bundled
-    juststem::ui::PillButton midiToggle { "MIDI" }; // on/off; downloads Transkun on first use
-    juststem::ui::PillButton copyLogButton { {}, juststem::ui::icons::copy() };
+    juststem::ui::PillButton chooseButton{ {}, juststem::ui::icons::fileImport() };
+    juststem::ui::PillButton splitButton{ {}, juststem::ui::icons::split() };
+    juststem::ui::PillButton cancelButton{ {}, juststem::ui::icons::close() };
+    juststem::ui::PillButton pasteButton{ {},
+                                          juststem::ui::icons::paste() }; // DAWs often keep Cmd/Ctrl+V for themselves
+    juststem::ui::PillButton newSongButton{ {}, juststem::ui::icons::plus() };
+    juststem::ui::PillButton closeInputButton{ {}, juststem::ui::icons::close() };
+    juststem::ui::PillButton hqToggle{ "HQ" };     // on/off; downloads BS-RoFormer on first use when not bundled
+    juststem::ui::PillButton midiToggle{ "MIDI" }; // on/off; downloads Transkun on first use
+    juststem::ui::PillButton copyLogButton{ {}, juststem::ui::icons::copy() };
     bool wantInput = false; // New song pressed while a song is open
     std::unique_ptr<juce::FileChooser> chooser;
 
     juststem::ui::Gauge gauge;
     juststem::ui::ReadoutText tempoText, loudText; // the painted tempo and loudness, for screen readers
     juce::OwnedArray<juststem::ui::StemRow> rows;
-    juststem::ui::PillButton revealButton { {}, juststem::ui::icons::folder() };
-    juststem::ui::PillButton saveAllButton { {}, juststem::ui::icons::download() };
-    juststem::ui::PillButton storageButton { {}, juststem::ui::icons::drive() };
-    juststem::ui::PillButton updateButton { "Update", juststem::ui::icons::download() }; // only when a newer release is out
+    juststem::ui::PillButton revealButton{ {}, juststem::ui::icons::folder() };
+    juststem::ui::PillButton saveAllButton{ {}, juststem::ui::icons::download() };
+    juststem::ui::PillButton storageButton{ {}, juststem::ui::icons::drive() };
+    juststem::ui::PillButton updateButton{ "Update",
+                                           juststem::ui::icons::download() }; // only when a newer release is out
     std::unique_ptr<juststem::ui::StoragePanel> storagePanel;
     std::unique_ptr<juststem::ui::UpdatePopup> updatePopup; // once per new version, until Later / Download
     void showUpdatePopup (const juce::String& version);
 
-    juststem::ui::TabButton stemsTab { "Stems" }, chordsTab { "Chords" };
+    juststem::ui::TabButton stemsTab{ "Stems" }, chordsTab{ "Chords" };
     juststem::ui::ChordView chordView;
-    juststem::ui::PillButton transposeDown { {}, juststem::ui::icons::minus() }, transposeUp { {}, juststem::ui::icons::plus() };
-    juststem::ui::PillButton copyButton { {}, juststem::ui::icons::copy() };
+    juststem::ui::PillButton transposeDown{ {}, juststem::ui::icons::minus() },
+        transposeUp{ {}, juststem::ui::icons::plus() };
+    juststem::ui::PillButton copyButton{ {}, juststem::ui::icons::copy() };
     bool chordsShown = false;
 
     juststem::ui::SongTitle songTitle;
-    juststem::ui::PlayerBar playerBar { proc.player(), proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone };
+    juststem::ui::PlayerBar playerBar{ proc.player(),
+                                       proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone };
 
     juststem::SongResultPtr shownSong;
     int shownLogLines = -1; // log lines on screen while working
@@ -105,7 +117,7 @@ private:
 
     // Shows the buttons' tooltips. A child of the editor (not a desktop window), so it stays inside the
     // plug-in window in every host. Declared last so it's created after, and destroyed before, the rest.
-    juce::TooltipWindow tooltips { this, 700 };
+    juce::TooltipWindow tooltips{ this, 700 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (justStemEditor)
 };

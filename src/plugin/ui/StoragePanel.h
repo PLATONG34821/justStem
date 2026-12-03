@@ -42,7 +42,8 @@ private:
     struct SongRow;
     void timerCallback() override { stateChanged(); }
     juce::Rectangle<int> card() const;
-    void confirm (const juce::String& title, const juce::String& message, const juce::String& action, std::function<void()> then);
+    void confirm (const juce::String& title, const juce::String& message, const juce::String& action,
+                  std::function<void()> then);
 
     std::function<juce::File()> songOpenHere;
     std::function<bool()> busyHere;
@@ -54,14 +55,18 @@ private:
     juce::Array<juce::File> shownInUse;
     juce::int64 songsBytes = 0, modelsBytes = 0, cacheBytes = 0, toolsBytes = 0, downloadsBytes = 0;
 
-    PillButton closeButton { {}, icons::close() }, deleteAllButton { {}, icons::trash() }, showFolderButton { {}, icons::folder() };
-    PillButton clearModelsButton { {}, icons::trash() }, clearCacheButton { {}, icons::trash() }, removeToolsButton { {}, icons::trash() },
-        clearDownloadsButton { {}, icons::trash() };
+    PillButton closeButton{ {}, icons::close() }, deleteAllButton{ {}, icons::trash() },
+        showFolderButton{ {}, icons::folder() };
+    PillButton clearModelsButton{ {}, icons::trash() }, clearCacheButton{ {}, icons::trash() },
+        removeToolsButton{ {}, icons::trash() }, clearDownloadsButton{ {}, icons::trash() };
     /** Tells the panel when the list scrolls, so the edge fades follow. */
     struct ListViewport final : juce::Viewport
     {
         std::function<void()> onScroll;
-        void visibleAreaChanged (const juce::Rectangle<int>&) override { if (onScroll) onScroll(); }
+        void visibleAreaChanged (const juce::Rectangle<int>&) override
+        {
+            if (onScroll) onScroll();
+        }
     };
     ListViewport viewport;
     juce::Component listContent;
