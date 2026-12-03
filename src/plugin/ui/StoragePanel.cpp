@@ -15,11 +15,20 @@ juce::String size (juce::int64 bytes) { return juce::File::descriptionOfSizeInBy
     ("Install for me only"). */
 juce::Array<juce::File> downloadedModelFiles()
 {
-    auto files = paths::models().findChildFiles (juce::File::findFiles, false, "*.part");
+    auto files = paths::models().findChildFiles (juce::File::findFilesAndDirectories, false, "*.part");
+    for (const auto* pattern : { "*.zip", "*.unpack*" })
+        for (const auto& f : paths::models().findChildFiles (juce::File::findFilesAndDirectories, false, pattern))
+            files.addIfNotAlreadyThere (f);
     for (const auto name : { model::hq.fileName, model::midiModelFile, model::midiHeadsFile, model::midiFrontEndFile,
-                             model::midiCoreMLFile })
-        if (const auto f = paths::models().getChildFile (text::from (name)); f.exists()) files.add (f);
+                             model::midiCoreMLFile, model::midiCoreMLDownload })
+        if (const auto f = paths::models().getChildFile (text::from (name)); f.exists())
+            files.addIfNotAlreadyThere (f);
     return files;
+}
+
+bool hasDirEntries (const juce::File& dir)
+{
+    return !dir.findChildFiles (juce::File::findFilesAndDirectories, false, "*").isEmpty();
 }
 
 constexpr int btn = 32;       // round icon buttons throughout the panel
@@ -188,11 +197,61 @@ StoragePanel::StoragePanel (std::function<juce::File()> here, std::function<bool
     viewport.setSingleStepSizes (songRowH, songRowH); // a row per step
     viewport.onScroll = [this] { repaint (viewport.getBounds()); };
     addAndMakeVisible (viewport);
+    scanThread = std::thread (
+        [this]
+        {
+            for (;;)
+            {
+                std::uint64_t gen = 0;
+                {
+                    std::unique_lock<std::mutex> lock (scanMutex);
+                    scanCv.wait (lock, [this] { return stopScan || scanPending; });
+                    if (stopScan) break;
+                    scanPending = false;
+                    gen = scanGeneration;
+                }
+                auto isStale = [this, gen]
+                {
+                    std::lock_guard<std::mutex> lock (scanMutex);
+                    return stopScan || scanGeneration != gen;
+                };
+                ScanResult res;
+                res.generation = gen;
+                res.songs = storage::savedSongs();
+                if (isStale()) continue;
+                for (const auto& s : res.songs)
+                    res.songsBytes += s.bytes;
+                for (const auto& f : downloadedModelFiles())
+                    res.modelsBytes += f.isDirectory() ? storage::folderSize (f) : f.getSize();
+                if (isStale()) continue;
+                res.cacheBytes = storage::folderSize (paths::coremlCache());
+                if (isStale()) continue;
+                res.toolsBytes = storage::folderSize (paths::tools());
+                if (isStale()) continue;
+                res.downloadsBytes = storage::folderSize (paths::downloads());
+                if (isStale()) continue;
+                juce::MessageManager::callAsync (
+                    [safe = juce::Component::SafePointer<StoragePanel> (this), result = std::move (res)]() mutable
+                    {
+                        if (safe != nullptr) safe->applyScanResult (result);
+                    });
+            }
+        });
     refresh();
     startTimerHz (2);
 }
 
-StoragePanel::~StoragePanel() = default;
+StoragePanel::~StoragePanel()
+{
+    stopTimer();
+    {
+        std::lock_guard<std::mutex> lock (scanMutex);
+        stopScan = true;
+        ++scanGeneration;
+    }
+    scanCv.notify_all();
+    if (scanThread.joinable()) scanThread.join();
+}
 
 void StoragePanel::stateChanged()
 {
@@ -201,30 +260,69 @@ void StoragePanel::stateChanged()
         refresh();
 }
 
-void StoragePanel::refresh()
+void StoragePanel::updateButtons()
 {
     const bool busy = shownBusy = isBusy();
     const bool working = shownBusyHere = busyHere();
     const auto inUse = shownInUse = songsInUse();
     const auto here = shownOpenHere = songOpenHere();
-    songsBytes = 0;
-    rows.clear();
-    for (const auto& s : storage::savedSongs())
+
+    for (auto* row : rows)
     {
-        songsBytes += s.bytes;
-        auto* row = rows.add (new SongRow (s, inUse.contains (s.folder), s.folder == here));
+        row->used = inUse.contains (row->song.folder);
+        row->openHere = row->song.folder == here;
         row->deleteButton.setEnabled (!busy && !row->used);
         row->openButton.setEnabled (!working && !row->openHere);
+    }
+
+    const bool anyDeletable = std::any_of (rows.begin(), rows.end(), [] (SongRow* r) { return !r->used; });
+    deleteAllButton.setEnabled (!busy && anyDeletable);
+    clearModelsButton.setEnabled (!busy && !downloadedModelFiles().isEmpty());
+    clearCacheButton.setEnabled (!busy && hasDirEntries (paths::coremlCache()));
+    removeToolsButton.setEnabled (!busy && hasDirEntries (paths::tools()));
+    clearDownloadsButton.setEnabled (!busy && hasDirEntries (paths::downloads()));
+}
+
+void StoragePanel::refresh()
+{
+    updateButtons();
+    {
+        std::lock_guard<std::mutex> lock (scanMutex);
+        ++scanGeneration;
+        scanPending = true;
+    }
+    scanCv.notify_one();
+    repaint();
+}
+
+void StoragePanel::applyScanResult (const ScanResult& res)
+{
+    {
+        std::lock_guard<std::mutex> lock (scanMutex);
+        if (res.generation != scanGeneration) return;
+    }
+
+    const auto inUse = songsInUse();
+    const auto here = songOpenHere();
+    songsBytes = res.songsBytes;
+    modelsBytes = res.modelsBytes;
+    cacheBytes = res.cacheBytes;
+    toolsBytes = res.toolsBytes;
+    downloadsBytes = res.downloadsBytes;
+
+    rows.clear();
+    for (const auto& s : res.songs)
+    {
+        auto* row = rows.add (new SongRow (s, inUse.contains (s.folder), s.folder == here));
         row->openButton.onClick = [this, folder = row->song.folder]
         {
             if (onOpen) onOpen (folder);
         };
-        row->deleteButton.onClick = [this, row]
+        row->deleteButton.onClick = [this, song = row->song]
         {
             confirm ("Delete this song?",
-                     "\"" + row->song.title + "\" (" + size (row->song.bytes) + ") will be moved to the Trash.",
-                     "Move to Trash",
-                     [this, song = row->song]
+                     "\"" + song.title + "\" (" + size (song.bytes) + ") will be moved to the Trash.", "Move to Trash",
+                     [this, song]
                      {
                          if (!isBusy() && !songsInUse().contains (song.folder)) storage::moveSongToTrash (song);
                          refresh();
@@ -232,19 +330,8 @@ void StoragePanel::refresh()
         };
         listContent.addAndMakeVisible (row);
     }
-    modelsBytes = 0;
-    for (const auto& f : downloadedModelFiles())
-        modelsBytes += f.isDirectory() ? storage::folderSize (f) : f.getSize();
-    cacheBytes = storage::folderSize (paths::coremlCache());
-    toolsBytes = storage::folderSize (paths::tools());
-    downloadsBytes = storage::folderSize (paths::downloads());
 
-    const bool anyDeletable = std::any_of (rows.begin(), rows.end(), [] (SongRow* r) { return !r->used; });
-    deleteAllButton.setEnabled (!busy && anyDeletable);
-    clearModelsButton.setEnabled (!busy && modelsBytes > 0);
-    clearCacheButton.setEnabled (!busy && cacheBytes > 0);
-    removeToolsButton.setEnabled (!busy && toolsBytes > 0);
-    clearDownloadsButton.setEnabled (!busy && downloadsBytes > 0);
+    updateButtons();
     resized();
     repaint();
 }

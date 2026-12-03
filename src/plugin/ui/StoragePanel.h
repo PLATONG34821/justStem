@@ -5,6 +5,12 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <thread>
+#include <vector>
+
 namespace juststem::ui
 {
 /** Overlay listing what justStem keeps on disk, with buttons to free space:
@@ -40,6 +46,14 @@ public:
 
 private:
     struct SongRow;
+    struct ScanResult
+    {
+        std::uint64_t generation = 0;
+        std::vector<storage::SavedSong> songs;
+        juce::int64 songsBytes = 0, modelsBytes = 0, cacheBytes = 0, toolsBytes = 0, downloadsBytes = 0;
+    };
+    void applyScanResult (const ScanResult&);
+    void updateButtons();
     void timerCallback() override { stateChanged(); }
     juce::Rectangle<int> card() const;
     void confirm (const juce::String& title, const juce::String& message, const juce::String& action,
@@ -72,5 +86,12 @@ private:
     juce::Component listContent;
     juce::OwnedArray<SongRow> rows;
     juce::Rectangle<int> songsHeader, otherArea;
+
+    std::mutex scanMutex;
+    std::condition_variable scanCv;
+    std::uint64_t scanGeneration = 0;
+    bool scanPending = false;
+    bool stopScan = false;
+    std::thread scanThread;
 };
 } // namespace juststem::ui
