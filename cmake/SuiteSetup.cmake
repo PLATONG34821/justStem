@@ -1,3 +1,4 @@
+# Shared by the just plug-ins: edit justAudio/shared/cmake/SuiteSetup.cmake, then run python3 shared/sync.py.
 # Shared suite toolchain policy and pinned JUCE dependency.
 if(WIN32)
     add_compile_definitions(NOMINMAX)
