@@ -1,11 +1,13 @@
-#include "Loudness.h"
 #include "Analysis.h"
 #include "Dsp.h"
 #include "Pitch.h"
 
+#include <ebur128.h>
+
 #include <algorithm>
 #include <cmath>
 #include <future>
+#include <memory>
 #include <numbers>
 
 namespace juststem
@@ -241,68 +243,60 @@ TempoResult detectTempo (const std::vector<float>& x, int sr)
 
 LoudnessResult measureLoudness (const std::vector<float>& left, const std::vector<float>& right, int sr)
 {
-    LoudnessResult r;
-    const auto coef = kWeightingCoefficients (sr);
-    const std::size_t n = left.size();
-
-    // Gating blocks are 400 ms with 75% overlap, i.e. four 100 ms steps, so only the K-weighted
-    // power of each step is kept (not a copy of the whole song).
-    const std::size_t step = (std::size_t) std::max (1, sr / 10), block = 4 * step;
-    std::vector<double> stepPower (n / step, 0.0); // whole steps only
-    float peak = 0;
-    for (int ch = 0; ch < 2; ++ch)
+    LoudnessResult result;
+    constexpr std::size_t channels = 2;
+    const auto frames = std::min (left.size(), right.size());
+    if (sr <= 0 || frames == 0)
     {
-        const auto& x = ch == 0 ? left : right;
-        double s1[2]{}, s2[2]{};
-        std::size_t i = 0;
-        for (std::size_t k = 0; i < n; ++k)
-        {
-            double power = 0;
-            for (const std::size_t end = std::min (n, i + step); i < end; ++i)
-            {
-                peak = std::max (peak, std::fabs (x[i]));
-                double v = x[i];
-                for (int st = 0; st < 2; ++st) // transposed direct form II
-                {
-                    const auto& c = coef[(size_t) st];
-                    const double y = c[0] * v + s1[st];
-                    s1[st] = c[1] * v - c[3] * y + s2[st];
-                    s2[st] = c[2] * v - c[4] * y;
-                    v = y;
-                }
-                power += v * v;
-            }
-            if (k < stepPower.size()) stepPower[k] += power;
-        }
+        if (frames == 0) result.samplePeakDb = -200;
+        return result;
     }
-    r.samplePeakDb = (float) (20.0 * std::log10 (std::max (peak, 1e-10f)));
 
-    if (n < block) return r;
-    std::vector<double> z;
-    for (std::size_t j = 0; j + 4 <= stepPower.size(); ++j)
-        z.push_back ((stepPower[j] + stepPower[j + 1] + stepPower[j + 2] + stepPower[j + 3]) / (double) block);
+    const auto destroy = [] (ebur128_state* state) { ebur128_destroy (&state); };
+    const std::unique_ptr<ebur128_state, decltype (destroy)> meter (
+        ebur128_init (channels, static_cast<unsigned long> (sr),
+                      EBUR128_MODE_I | EBUR128_MODE_LRA | EBUR128_MODE_TRUE_PEAK));
+    if (!meter) return result;
 
-    auto lufs = [] (double power) { return -0.691 + 10.0 * std::log10 (std::max (power, 1e-20)); };
-    double sumAbs = 0;
-    int nAbs = 0;
-    for (double v : z)
-        if (lufs (v) > -70.0)
+    // The audio is planar. Reuse a small interleaved buffer for the entire song.
+    constexpr std::size_t block = 2048;
+    std::array<float, channels * block> buffer;
+    for (std::size_t pos = 0; pos < frames;)
+    {
+        const auto count = std::min (block, frames - pos);
+        for (std::size_t i = 0; i < count; ++i)
         {
-            sumAbs += v;
-            ++nAbs;
+            buffer[2 * i] = std::isfinite (left[pos + i]) ? left[pos + i] : 0.0f;
+            buffer[2 * i + 1] = std::isfinite (right[pos + i]) ? right[pos + i] : 0.0f;
         }
-    if (nAbs == 0) return r;
-    const double relGate = lufs (sumAbs / nAbs) - 10.0;
-    double sum = 0;
-    int cnt = 0;
-    for (double v : z)
-        if (lufs (v) > -70.0 && lufs (v) > relGate)
-        {
-            sum += v;
-            ++cnt;
-        }
-    r.integratedLufs = (float) lufs (sum / std::max (cnt, 1));
-    return r;
+        if (ebur128_add_frames_float (meter.get(), buffer.data(), count) != EBUR128_SUCCESS) return result;
+        pos += count;
+    }
+
+    double lufs = 0.0;
+    if (ebur128_loudness_global (meter.get(), &lufs) == EBUR128_SUCCESS && std::isfinite (lufs))
+    {
+        result.integratedLufs = static_cast<float> (lufs);
+        const auto lraWindow = ((static_cast<std::size_t> (sr) + 5) / 10) * 30;
+        double range = 0.0;
+        if (frames >= lraWindow && ebur128_loudness_range (meter.get(), &range) == EBUR128_SUCCESS &&
+            std::isfinite (range))
+            result.loudnessRangeLu = static_cast<float> (range);
+    }
+
+    const auto peakDb = [] (double peak) { return static_cast<float> (20.0 * std::log10 (std::max (peak, 1e-10))); };
+    double peakL = 0.0, peakR = 0.0;
+    if (ebur128_sample_peak (meter.get(), 0, &peakL) == EBUR128_SUCCESS &&
+        ebur128_sample_peak (meter.get(), 1, &peakR) == EBUR128_SUCCESS)
+        result.samplePeakDb = peakDb (std::max (peakL, peakR));
+
+    // Flush the true peak interpolator after reading loudness so padding cannot change its gates.
+    constexpr std::array<float, channels * 32> tail{};
+    if (ebur128_add_frames_float (meter.get(), tail.data(), tail.size() / channels) == EBUR128_SUCCESS &&
+        ebur128_true_peak (meter.get(), 0, &peakL) == EBUR128_SUCCESS &&
+        ebur128_true_peak (meter.get(), 1, &peakR) == EBUR128_SUCCESS)
+        result.truePeakDb = peakDb (std::max (peakL, peakR));
+    return result;
 }
 // ------------------------------------------------------------------------------------ whole song
 namespace

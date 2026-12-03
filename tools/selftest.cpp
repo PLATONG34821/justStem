@@ -161,17 +161,6 @@ int analysisSelftest()
 
     std::printf ("Loudness\n");
     {
-        // ITU-R BS.1770 published 48 kHz coefficients.
-        auto c = kWeightingCoefficients (48000);
-        const double ref[2][5]{ { 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241,
-                                  0.73248077421585 },
-                                { 1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621 } };
-        double err = 0;
-        for (int s = 0; s < 2; ++s)
-            for (int k = 0; k < 5; ++k)
-                err = std::max (err, std::fabs (c[(size_t) s][(size_t) k] - ref[s][k]));
-        check (err < 1e-6, "K-weighting coefficients at 48 kHz match BS.1770 (max error " +
-                               juce::String (err, 9).toStdString() + ")");
         for (double level : { -23.0, -33.0 })
         {
             const int n = sampleRate * 20;
@@ -185,6 +174,9 @@ int analysisSelftest()
                    "EBU stereo 1 kHz sine at " + juce::String (level, 0).toStdString() + " dBFS -> " +
                        juce::String (res.integratedLufs, 2).toStdString() + " LUFS (expected " +
                        juce::String (level, 1).toStdString() + ")");
+            check (res.truePeakDb && std::fabs (*res.truePeakDb - res.samplePeakDb) < 0.1f &&
+                       res.loudnessRangeLu && *res.loudnessRangeLu < 0.1f,
+                   "Steady sine has matching true and sample peaks and negligible loudness range");
         }
     }
 

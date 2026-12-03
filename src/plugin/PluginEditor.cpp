@@ -384,10 +384,14 @@ void justStemEditor::paint (juce::Graphics& g)
                           juce::Justification::centredLeft, true);
         else
             paintReadout (g, tempoArea, lines, "TEMPO", "--", "not found", juce::Justification::centredLeft, false);
+        auto loudDetail = a.loudness.truePeakDb
+                              ? juce::String (*a.loudness.truePeakDb, 1) + " dBTP"
+                              : "peak " + juce::String (a.loudness.samplePeakDb, 1) + " dBFS";
+        if (a.loudness.loudnessRangeLu)
+            loudDetail += juce::String::fromUTF8 ("  \xc2\xb7  ") +
+                          juce::String (*a.loudness.loudnessRangeLu, 1) + " LU LRA";
         paintReadout (g, loudArea, lines, "LOUDNESS", juce::String (a.loudness.integratedLufs, 1) + " LUFS",
-                      "peak " + juce::String (a.loudness.samplePeakDb > 0 ? "+" : "") +
-                          juce::String (a.loudness.samplePeakDb, 1) + " dBFS",
-                      juce::Justification::centredRight, true);
+                      loudDetail, juce::Justification::centredRight, true);
     }
     else
     {
@@ -528,8 +532,13 @@ void justStemEditor::refreshAll()
         const auto& a = song->analysis;
         tempoText.setTitle (a.tempo.bpm > 0 ? "Tempo: " + text::bpm (a.tempo.bpm) + " BPM"
                                             : juce::String ("Tempo: not found"));
-        loudText.setTitle ("Loudness: " + juce::String (a.loudness.integratedLufs, 1) + " LUFS, peak " +
-                           juce::String (a.loudness.samplePeakDb, 1) + " dBFS");
+        auto loudTitle = "Loudness: " + juce::String (a.loudness.integratedLufs, 1) + " LUFS, sample peak " +
+                         juce::String (a.loudness.samplePeakDb, 1) + " dBFS";
+        if (a.loudness.truePeakDb)
+            loudTitle += ", true peak " + juce::String (*a.loudness.truePeakDb, 1) + " dBTP";
+        if (a.loudness.loudnessRangeLu)
+            loudTitle += ", loudness range " + juce::String (*a.loudness.loudnessRangeLu, 1) + " LU";
+        loudText.setTitle (loudTitle);
     }
     else
     {

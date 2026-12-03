@@ -117,6 +117,16 @@ static void runOfflineRegressionChecks()
                loaded->analysis.tempo.bpm <= 400.0f && beatsMonotonic && chordsOrdered,
            "loadSong clamps extreme bpm and enforces monotonic finite beats and chords");
 
+    check (!loaded->analysis.loudness.truePeakDb && !loaded->analysis.loudness.loudnessRangeLu,
+           "Old song metadata leaves true peak and loudness range unavailable");
+    song.analysis.loudness.truePeakDb = -1.25f;
+    song.analysis.loudness.loudnessRangeLu = 8.5f;
+    juststem::saveInfo (song);
+    const auto loudnessReloaded = juststem::loadSong (root)->analysis.loudness;
+    check (loudnessReloaded.truePeakDb == song.analysis.loudness.truePeakDb &&
+               loudnessReloaded.loudnessRangeLu == song.analysis.loudness.loudnessRangeLu,
+           "True peak and loudness range survive save and reload");
+
     // 2. StemPlayer handles extreme sample rates, followHost toggles and transpose safely.
     {
         juststem::StemPlayer player;

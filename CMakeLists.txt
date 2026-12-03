@@ -26,6 +26,25 @@ include(cmake/Packaging.cmake)
 
 include(cmake/FFmpeg.cmake)
 
+# libebur128's upstream CMake predates modern CMake. Build its single C source
+# directly to keep the dependency static and inherit the suite's compiler settings.
+FetchContent_Declare(libebur128
+    URL https://codeload.github.com/jiixyj/libebur128/tar.gz/refs/tags/v1.2.6
+    URL_HASH SHA256=baa7fc293a3d4651e244d8022ad03ab797ca3c2ad8442c43199afe8059faa613
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(libebur128)
+add_library(juststem_ebur128 STATIC "${libebur128_SOURCE_DIR}/ebur128/ebur128.c")
+target_include_directories(juststem_ebur128 SYSTEM PUBLIC "${libebur128_SOURCE_DIR}/ebur128")
+if(WIN32)
+    target_include_directories(juststem_ebur128 SYSTEM PRIVATE "${libebur128_SOURCE_DIR}/ebur128/queue")
+endif()
+if(MSVC)
+    target_compile_definitions(juststem_ebur128 PRIVATE _USE_MATH_DEFINES)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(juststem_ebur128 PRIVATE m)
+endif()
+
 # r8brain: high-quality sample-rate conversion, compiled into the plug-in.
 FetchContent_Declare(r8brain
     URL https://codeload.github.com/avaneev/r8brain-free-src/tar.gz/refs/tags/version-6.5
@@ -58,7 +77,7 @@ add_library(juststem_core STATIC
     ${r8brain_SOURCE_DIR}/r8bbase.cpp)
 target_include_directories(juststem_core PUBLIC src/core)
 target_include_directories(juststem_core SYSTEM PRIVATE ${r8brain_SOURCE_DIR})
-target_link_libraries(juststem_core PUBLIC onnxruntime::onnxruntime PRIVATE signalsmith-stretch signalsmith-linear)
+target_link_libraries(juststem_core PUBLIC onnxruntime::onnxruntime PRIVATE juststem_ebur128 signalsmith-stretch signalsmith-linear)
 if(WIN32)
     target_link_libraries(juststem_core PRIVATE version) # GetFileVersionInfoW: the loaded msvcp140.dll's version
 endif()

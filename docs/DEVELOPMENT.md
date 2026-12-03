@@ -194,6 +194,7 @@ writes transposed `.mid` files.
 - [FFmpeg](https://ffmpeg.org/): the bundled build uses GPL-3.0-or-later with justStem's AGPL-3.0.
   The exact upstream source archive accompanies releases. [FFmpeg.cmake](../cmake/FFmpeg.cmake)
   pins the archive and records the build configuration.
+- [libebur128](https://github.com/jiixyj/libebur128/tree/v1.2.6) (MIT) measures integrated LUFS, sample peak, true peak, and loudness range. Windows also uses its bundled BSD-licensed queue header.
 - [r8brain-free-src](https://github.com/avaneev/r8brain-free-src/blob/version-6.5/LICENSE) (MIT).
   Sample rate converter designed by Aleksey Vaneev of Voxengo.
 - [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft Software License Terms (`DirectML.dll`)

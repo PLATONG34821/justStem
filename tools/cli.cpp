@@ -118,7 +118,10 @@ static int analyzeFile (const juce::File& in, const std::string& model)
                  key.name().c_str(), key.relative().name().c_str(), key.camelot().c_str(), key.confidence, key.votes,
                  key.tuningCents);
     std::printf ("tempo: %.2f BPM (half %.2f, double %.2f)\n", tempo.bpm, tempo.bpm / 2, tempo.bpm * 2);
-    std::printf ("loudness: %.1f LUFS, sample peak %.1f dBFS\n", loud.integratedLufs, loud.samplePeakDb);
+    std::printf ("loudness: %.1f LUFS, sample peak %.1f dBFS", loud.integratedLufs, loud.samplePeakDb);
+    if (loud.truePeakDb) std::printf (", true peak %.1f dBTP", *loud.truePeakDb);
+    if (loud.loudnessRangeLu) std::printf (", loudness range %.1f LU", *loud.loudnessRangeLu);
+    std::printf ("\n");
     std::printf ("chords:\n%s", chordChart (chords, (double) audio.size() / sampleRate, key).c_str());
     return 0;
 }

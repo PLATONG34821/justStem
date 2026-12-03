@@ -255,6 +255,8 @@ void saveInfo (const SongResult& song)
     info->setProperty ("bpm", a.tempo.bpm);
     info->setProperty ("lufs", a.loudness.integratedLufs);
     info->setProperty ("peakDb", a.loudness.samplePeakDb);
+    if (a.loudness.truePeakDb) info->setProperty ("truePeakDb", *a.loudness.truePeakDb);
+    if (a.loudness.loudnessRangeLu) info->setProperty ("loudnessRangeLu", *a.loudness.loudnessRangeLu);
     juce::Array<juce::var> beats, chords;
     for (double b : a.chords.beats)
         beats.add (std::round (b * 1000.0) / 1000.0);
@@ -292,6 +294,16 @@ std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomi
     a.tempo.bpm = (rawBpm >= 0.0 && rawBpm <= 400.0) ? (float) rawBpm : 0.0f;
     a.loudness.integratedLufs = (float) juce::jlimit (-120.0, 24.0, finiteOr ((double) info["lufs"], -70.0));
     a.loudness.samplePeakDb = (float) juce::jlimit (-120.0, 24.0, finiteOr ((double) info["peakDb"], -100.0));
+    auto optionalMetric = [&info] (const char* key, double min, double max) -> std::optional<float>
+    {
+        const auto& stored = info[key];
+        if (!stored.isDouble() && !stored.isInt() && !stored.isInt64()) return std::nullopt;
+        const auto value = static_cast<double> (stored);
+        if (!std::isfinite (value)) return std::nullopt;
+        return static_cast<float> (std::clamp (value, min, max));
+    };
+    a.loudness.truePeakDb = optionalMetric ("truePeakDb", -200.0, 24.0);
+    a.loudness.loudnessRangeLu = optionalMetric ("loudnessRangeLu", 0.0, 120.0);
     if (const auto* beats = info["beats"].getArray())
     {
         double prevBeat = -1.0;

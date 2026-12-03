@@ -387,9 +387,14 @@ SongResultPtr SongJob::process()
     addLog (a.tempo.bpm > 0 ? "Tempo " + text::bpm (a.tempo.bpm) + " BPM (could also be " +
                                   text::bpm (a.tempo.bpm / 2) + " or " + text::bpm (a.tempo.bpm * 2) + ")"
                             : juce::String ("No tempo found (too short, or no beat)"));
-    addLog ("Loudness " + juce::String (a.loudness.integratedLufs, 1) + " LUFS integrated, sample peak " +
-            (a.loudness.samplePeakDb > 0 ? "+" : "") + juce::String (a.loudness.samplePeakDb, 1) + " dBFS" +
-            (a.loudness.samplePeakDb > 0 ? " (the source clips)" : ""));
+    auto loudnessLog = "Loudness " + juce::String (a.loudness.integratedLufs, 1) +
+                       " LUFS integrated, sample peak " + juce::String (a.loudness.samplePeakDb, 1) + " dBFS" +
+                       (a.loudness.samplePeakDb > 0 ? " (the source clips)" : "");
+    if (a.loudness.truePeakDb)
+        loudnessLog += ", true peak " + juce::String (*a.loudness.truePeakDb, 1) + " dBTP";
+    if (a.loudness.loudnessRangeLu)
+        loudnessLog += ", loudness range " + juce::String (*a.loudness.loudnessRangeLu, 1) + " LU";
+    addLog (loudnessLog);
     std::set<std::tuple<int, int, int>> distinct;
     for (const auto& seg : a.chords.segments)
         if (!seg.chord.isNone()) distinct.insert ({ seg.chord.root, (int) seg.chord.quality, seg.chord.bass });
