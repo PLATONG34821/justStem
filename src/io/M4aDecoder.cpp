@@ -110,31 +110,39 @@ static DecodedAudio decodeCompressed (const juce::File& file, double maxSeconds,
                 AVChannelLayout layout{};
                 av_channel_layout_default (&layout, channels);
                 SwrContext* context = nullptr;
-                const int result = swr_alloc_set_opts2 (&context, &layout, AV_SAMPLE_FMT_FLT, rate, &frame->ch_layout,
+                const int result = swr_alloc_set_opts2 (&context, &layout, AV_SAMPLE_FMT_FLTP, rate, &frame->ch_layout,
                                                         static_cast<AVSampleFormat> (frame->format), rate, 0, nullptr);
                 converter.reset (context);
                 requireSuccess (result, "setting up channel conversion");
                 requireSuccess (swr_init (converter.get()), "initializing channel conversion");
                 outputRate = rate;
                 out.sampleRate = rate;
+                if (duration > 0.0)
+                {
+                    const double secs = std::min ({ duration + 0.5, maxSeconds + 1.0, 600.0 });
+                    const auto expected = static_cast<std::size_t> (secs * rate);
+                    out.left.reserve (expected);
+                    out.right.reserve (expected);
+                }
             }
 
             // Only convert sample format and channel layout. Sample-rate conversion stays in r8brain.
             if (rate != outputRate) fail ("the sample rate changes midstream");
-            converted->format = AV_SAMPLE_FMT_FLT;
+            converted->format = AV_SAMPLE_FMT_FLTP;
             converted->sample_rate = rate;
             av_channel_layout_default (&converted->ch_layout, channels);
             requireSuccess (swr_convert_frame (converter.get(), converted.get(), frame.get()), "converting samples");
-            const auto* samples = reinterpret_cast<const float*> (converted->data[0]);
             const int count = converted->nb_samples;
 
             if (static_cast<double> (out.left.size()) + count > (maxSeconds + 1.0) * rate)
                 throw songTooLong (maxSeconds);
 
-            for (int i = 0; i < count * channels; i += channels)
+            if (count > 0)
             {
-                out.left.push_back (samples[static_cast<std::size_t> (i)]);
-                out.right.push_back (samples[static_cast<std::size_t> (i + channels - 1)]);
+                const auto* left = reinterpret_cast<const float*> (converted->data[0]);
+                const auto* right = reinterpret_cast<const float*> (converted->data[channels > 1 ? 1 : 0]);
+                out.left.insert (out.left.end(), left, left + count);
+                out.right.insert (out.right.end(), right, right + count);
             }
             av_frame_unref (frame.get());
             av_frame_unref (converted.get());
