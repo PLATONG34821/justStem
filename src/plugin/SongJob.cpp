@@ -306,8 +306,10 @@ SongResultPtr SongJob::process()
     auto separator = std::make_unique<Separator> (modelFile.getFullPathName().toStdString(), coremlBase);
 #if JUCE_MAC
     const juce::File coremlCache (juce::String::fromUTF8 (separator->cacheFolder().c_str()));
-    const bool cached =
-        coremlCache.isDirectory() && coremlCache.getNumberOfChildFiles (juce::File::findFilesAndDirectories) > 0;
+    const bool cached = coremlCache.isDirectory() &&
+                        juce::RangedDirectoryIterator (coremlCache, false, "*", juce::File::findFilesAndDirectories,
+                                                       juce::File::FollowSymlinks::no) !=
+                            juce::RangedDirectoryIterator();
     const double compileSeconds = spec.coremlCompileSeconds;
     addLog (cached ? "Using the CoreML model compiled on an earlier run"
                    : "First run on this Mac: compiling the model for CoreML (only once; about " +

@@ -264,12 +264,8 @@ void justStemProcessor::setStateInformation (const void* data, int size)
         if (data == nullptr || size <= 0) return;
         const auto state = juce::ValueTree::readFromData (data, (size_t) size);
         if (!state.hasType ("justStem")) return;
-        struct Restoring
-        {
-            std::atomic<int>& count;
-            explicit Restoring (std::atomic<int>& c) : count (c) { ++count; }
-            ~Restoring() { --count; }
-        } restoring (restoringState);
+        ++restoringState;
+        const juce::ScopeGuard restoring{ [this] { --restoringState; } };
         stemPlayer.setFollowHost (wrapperType != wrapperType_Standalone && (bool) state["followHost"]);
         transpose = juce::jlimit (-11, 11, (int) state["transpose"]);
         stemPlayer.setTranspose (transpose);

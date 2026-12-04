@@ -28,7 +28,9 @@ juce::Array<juce::File> downloadedModelFiles()
 
 bool hasDirEntries (const juce::File& dir)
 {
-    return !dir.findChildFiles (juce::File::findFilesAndDirectories, false, "*").isEmpty();
+    return dir.isDirectory() &&
+           juce::RangedDirectoryIterator (dir, false, "*", juce::File::findFilesAndDirectories,
+                                          juce::File::FollowSymlinks::no) != juce::RangedDirectoryIterator();
 }
 
 constexpr int btn = 32;       // round icon buttons throughout the panel
@@ -103,8 +105,8 @@ struct StoragePanel::SongRow final : public juce::Component
 
 StoragePanel::StoragePanel (std::function<juce::File()> here, std::function<bool()> workingHere,
                             std::function<juce::Array<juce::File>()> inUse, std::function<bool()> busy)
-    : songOpenHere (std::move (here)), busyHere (std::move (workingHere)), songsInUse (std::move (inUse)),
-      isBusy (std::move (busy))
+    : juce::Thread ("justStem storage scan"), songOpenHere (std::move (here)), busyHere (std::move (workingHere)),
+      songsInUse (std::move (inUse)), isBusy (std::move (busy))
 {
     setWantsKeyboardFocus (true);
     closeButton.onClick = [this]
@@ -197,46 +199,7 @@ StoragePanel::StoragePanel (std::function<juce::File()> here, std::function<bool
     viewport.setSingleStepSizes (songRowH, songRowH); // a row per step
     viewport.onScroll = [this] { repaint (viewport.getBounds()); };
     addAndMakeVisible (viewport);
-    scanThread = std::thread (
-        [this]
-        {
-            for (;;)
-            {
-                std::uint64_t gen = 0;
-                {
-                    std::unique_lock<std::mutex> lock (scanMutex);
-                    scanCv.wait (lock, [this] { return stopScan || scanPending; });
-                    if (stopScan) break;
-                    scanPending = false;
-                    gen = scanGeneration;
-                }
-                auto isStale = [this, gen]
-                {
-                    std::lock_guard<std::mutex> lock (scanMutex);
-                    return stopScan || scanGeneration != gen;
-                };
-                ScanResult res;
-                res.generation = gen;
-                res.songs = storage::savedSongs();
-                if (isStale()) continue;
-                for (const auto& s : res.songs)
-                    res.songsBytes += s.bytes;
-                for (const auto& f : downloadedModelFiles())
-                    res.modelsBytes += f.isDirectory() ? storage::folderSize (f) : f.getSize();
-                if (isStale()) continue;
-                res.cacheBytes = storage::folderSize (paths::coremlCache());
-                if (isStale()) continue;
-                res.toolsBytes = storage::folderSize (paths::tools());
-                if (isStale()) continue;
-                res.downloadsBytes = storage::folderSize (paths::downloads());
-                if (isStale()) continue;
-                juce::MessageManager::callAsync (
-                    [safe = juce::Component::SafePointer<StoragePanel> (this), result = std::move (res)]() mutable
-                    {
-                        if (safe != nullptr) safe->applyScanResult (result);
-                    });
-            }
-        });
+    startThread();
     refresh();
     startTimerHz (2);
 }
@@ -244,13 +207,50 @@ StoragePanel::StoragePanel (std::function<juce::File()> here, std::function<bool
 StoragePanel::~StoragePanel()
 {
     stopTimer();
+    signalThreadShouldExit();
+    scanGeneration.fetch_add (1, std::memory_order_acq_rel);
+    notify();
+    stopThread (-1);
+}
+
+void StoragePanel::run()
+{
+    std::uint64_t lastGen = 0;
+    while (!threadShouldExit())
     {
-        std::lock_guard<std::mutex> lock (scanMutex);
-        stopScan = true;
-        ++scanGeneration;
+        const auto gen = scanGeneration.load (std::memory_order_acquire);
+        if (gen == lastGen)
+        {
+            wait (-1);
+            continue;
+        }
+        lastGen = gen;
+        JUCE_AUTORELEASEPOOL
+        {
+            auto isStale = [this, gen]
+            { return threadShouldExit() || scanGeneration.load (std::memory_order_acquire) != gen; };
+            ScanResult res;
+            res.generation = gen;
+            res.songs = storage::savedSongs();
+            if (isStale()) continue;
+            for (const auto& s : res.songs)
+                res.songsBytes += s.bytes;
+            for (const auto& f : downloadedModelFiles())
+                res.modelsBytes += f.isDirectory() ? storage::folderSize (f) : f.getSize();
+            if (isStale()) continue;
+            res.cacheBytes = storage::folderSize (paths::coremlCache());
+            if (isStale()) continue;
+            res.toolsBytes = storage::folderSize (paths::tools());
+            if (isStale()) continue;
+            res.downloadsBytes = storage::folderSize (paths::downloads());
+            if (isStale()) continue;
+            juce::MessageManager::callAsync (
+                [safe = juce::Component::SafePointer<StoragePanel> (this), result = std::move (res)]() mutable
+                {
+                    if (safe != nullptr) safe->applyScanResult (result);
+                });
+        }
     }
-    scanCv.notify_all();
-    if (scanThread.joinable()) scanThread.join();
 }
 
 void StoragePanel::stateChanged()
@@ -286,21 +286,14 @@ void StoragePanel::updateButtons()
 void StoragePanel::refresh()
 {
     updateButtons();
-    {
-        std::lock_guard<std::mutex> lock (scanMutex);
-        ++scanGeneration;
-        scanPending = true;
-    }
-    scanCv.notify_one();
+    scanGeneration.fetch_add (1, std::memory_order_acq_rel);
+    notify();
     repaint();
 }
 
 void StoragePanel::applyScanResult (const ScanResult& res)
 {
-    {
-        std::lock_guard<std::mutex> lock (scanMutex);
-        if (res.generation != scanGeneration) return;
-    }
+    if (res.generation != scanGeneration.load (std::memory_order_acquire)) return;
 
     const auto inUse = songsInUse();
     const auto here = songOpenHere();

@@ -65,8 +65,6 @@ void Gauge::paint (juce::Graphics& g)
     track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, gaugeStart, gaugeEnd, true);
     g.setColour (juce::Colours::white.withAlpha (0.06f));
     g.strokePath (track, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    const auto pointAt = [&] (float angle, float radius)
-    { return juce::Point<float> (c.x + radius * std::sin (angle), c.y - radius * std::cos (angle)); };
     if (state.slots > 0)
     {
         // A faint dot per position, and the active position as a lit segment.
@@ -74,7 +72,7 @@ void Gauge::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.22f));
         for (int i = 0; i < state.slots; ++i)
         {
-            const auto p = pointAt (gaugeStart + step * ((float) i + 0.5f), arcR);
+            const auto p = c.getPointOnCircumference (arcR, gaugeStart + step * ((float) i + 0.5f));
             g.fillEllipse (juce::Rectangle<float> (thickness * 0.3f, thickness * 0.3f).withCentre (p));
         }
         if (state.activeSlot >= 0 && state.activeSlot < state.slots)

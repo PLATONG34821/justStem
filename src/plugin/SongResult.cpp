@@ -168,11 +168,7 @@ bool saveTransposedStems (const SongResult& song, int semitones, const juce::Fil
     std::array<std::future<StereoAudio>, numStems> shifting;
     // However this returns (done, cancelled, or an error writing), shifting still going stops before
     // `shifting` waits for it.
-    struct StopOnExit
-    {
-        std::atomic<bool>& flag;
-        ~StopOnExit() { flag = true; }
-    } stopOnExit{ cancelled };
+    const juce::ScopeGuard stopOnExit{ [&cancelled] { cancelled = true; } };
     auto start = [&] (std::size_t i)
     {
         shifting[i] = std::async (std::launch::async,
@@ -360,9 +356,7 @@ std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomi
             addInto (fullMix, audio);
         try
         {
-            juce::TemporaryFile tmp (folder.getChildFile ("full mix.flac"));
-            writeFlac (tmp.getFile(), fullMix);
-            tmp.overwriteTargetFileWithTemporary();
+            writeFlac (folder.getChildFile ("full mix.flac"), fullMix);
         }
         catch (const std::exception&)
         {

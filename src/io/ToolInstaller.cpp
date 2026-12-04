@@ -49,8 +49,8 @@ std::unique_ptr<juce::InputStream> openHttpsGet (const juce::URL& initialUrl, in
                                                      .withStatusCode (&status));
         if (status >= 300 && status < 400)
         {
-            juce::String loc = headers.getValue ("Location", {});
-            if (loc.isEmpty()) loc = headers.getValue ("location", {});
+            const juce::String rawLoc = headers.getValue ("Location", {});
+            juce::String loc = rawLoc;
             if (loc.isEmpty()) break;
             if (loc.startsWith ("/"))
             {
@@ -83,8 +83,7 @@ juce::String resolveGitHubLatestDownloadBase (const juce::String& repo, const st
                                             .withNumRedirectsToFollow (0)
                                             .withResponseHeaders (&headers)
                                             .withStatusCode (&status));
-    juce::String loc = headers.getValue ("Location", {});
-    if (loc.isEmpty()) loc = headers.getValue ("location", {});
+    const juce::String loc = headers.getValue ("Location", {});
     if ((status >= 300 && status < 400) && loc.startsWithIgnoreCase ("https://github.com/" + repo + "/releases/tag/"))
     {
         const auto tag = loc.fromFirstOccurrenceOf ("/releases/tag/", false, false).upToFirstOccurrenceOf ("?", false, false);
@@ -130,7 +129,13 @@ void download (const juce::URL& url, const juce::File& dest, const juce::String&
 void verifyFileDigest (const juce::File& file, const juce::String& expected, const juce::String& name)
 {
     juce::FileInputStream in (file);
-    if (!in.openedOk() || !juce::SHA256 (in).toHexString().equalsIgnoreCase (expected))
+    bool ok = false;
+    if (in.openedOk())
+    {
+        juce::BufferedInputStream buffered (in, 65536);
+        ok = juce::SHA256 (buffered).toHexString().equalsIgnoreCase (expected);
+    }
+    if (!ok)
     {
         file.deleteFile();
         throw std::runtime_error (name.toStdString() + " checksum mismatch, download discarded");
@@ -395,21 +400,13 @@ juce::File ensureYtDlp (const ProgressCallback& progress, const std::atomic<bool
     {
         const juce::String release = resolveGitHubLatestDownloadBase ("yt-dlp/yt-dlp", cancel);
         const auto tmp = scratchFor (exe, ".part");
-        try
-        {
-            download (juce::URL (release + binary), tmp, "Downloading yt-dlp", progress, cancel);
-            verifyChecksum (tmp, juce::URL (release + "SHA2-256SUMS"), binary, cancel);
-            tmp.setExecutePermission (true);
-            // Another plug-in may have installed it meanwhile (and, on Windows, be running it).
-            if (!replaceFileAtomically (tmp, exe) && !exe.existsAsFile())
-                throw std::runtime_error ("Can't install yt-dlp");
-        }
-        catch (...)
-        {
-            tmp.deleteFile();
-            throw;
-        }
-        tmp.deleteFile();
+        const juce::ScopeGuard deleteTmp{ [&tmp] { tmp.deleteFile(); } };
+        download (juce::URL (release + binary), tmp, "Downloading yt-dlp", progress, cancel);
+        verifyChecksum (tmp, juce::URL (release + "SHA2-256SUMS"), binary, cancel);
+        tmp.setExecutePermission (true);
+        // Another plug-in may have installed it meanwhile (and, on Windows, be running it).
+        if (!replaceFileAtomically (tmp, exe) && !exe.existsAsFile())
+            throw std::runtime_error ("Can't install yt-dlp");
         stamp.touch();
     }
     else if (stamp.olderThanDays (1))
@@ -449,15 +446,11 @@ juce::File ensureDeno (const ProgressCallback& progress, const std::atomic<bool>
 
     const auto zip = scratchFor (exe, ".zip.part");
     const auto unpackDir = scratchFor (exe, ".unpack");
-    struct Cleanup
-    {
-        const juce::File &z, &u;
-        ~Cleanup()
-        {
-            z.deleteFile();
-            u.deleteRecursively();
-        }
-    } cleanup{ zip, unpackDir };
+    const juce::ScopeGuard cleanup{ [&]
+                                    {
+                                        zip.deleteFile();
+                                        unpackDir.deleteRecursively();
+                                    } };
     try
     {
         const juce::String release = resolveGitHubLatestDownloadBase ("denoland/deno", cancel);
@@ -503,35 +496,27 @@ juce::File ensureModel (const juce::File& dest, const ProgressCallback& progress
     const juce::String pinned = pinnedModelSha256 (fileName);
 
     const auto tmp = scratchFor (dest, ".part");
-    try
+    const juce::ScopeGuard deleteTmp{ [&tmp] { tmp.deleteFile(); } };
+    for (size_t i = 0; i < std::size (bases); ++i)
     {
-        for (size_t i = 0; i < std::size (bases); ++i)
+        try
         {
-            try
-            {
-                download (juce::URL (bases[i] + fileName), tmp, step, progress, cancel);
-                if (pinned.isNotEmpty())
-                    verifyFileDigest (tmp, pinned, fileName);
-                else
-                    verifyChecksum (tmp, juce::URL (bases[i] + "SHA256SUMS"), fileName, cancel);
-                break;
-            }
-            catch (const HttpError& e)
-            {
-                if (i + 1 < std::size (bases) && e.status == 404) continue;
-                throw;
-            }
+            download (juce::URL (bases[i] + fileName), tmp, step, progress, cancel);
+            if (pinned.isNotEmpty())
+                verifyFileDigest (tmp, pinned, fileName);
+            else
+                verifyChecksum (tmp, juce::URL (bases[i] + "SHA256SUMS"), fileName, cancel);
+            break;
         }
-        // Another plug-in may have finished installing the same model meanwhile.
-        if (!replaceFileAtomically (tmp, dest) && !dest.existsAsFile())
-            throw std::runtime_error ("Can't install " + fileName.toStdString());
+        catch (const HttpError& e)
+        {
+            if (i + 1 < std::size (bases) && e.status == 404) continue;
+            throw;
+        }
     }
-    catch (...)
-    {
-        tmp.deleteFile();
-        throw;
-    }
-    tmp.deleteFile();
+    // Another plug-in may have finished installing the same model meanwhile.
+    if (!replaceFileAtomically (tmp, dest) && !dest.existsAsFile())
+        throw std::runtime_error ("Can't install " + fileName.toStdString());
     return dest;
 }
 
@@ -540,15 +525,12 @@ juce::File ensureModelFolder (const juce::File& dest, const ProgressCallback& pr
     if (dest.isDirectory()) return dest;
     const auto zip = scratchFor (dest, ".zip.part");
     const auto unpackDir = scratchFor (dest, ".unpack");
-    struct Cleanup
-    {
-        const juce::File &z, &u;
-        ~Cleanup()
-        {
-            z.deleteFile();
-            u.deleteRecursively();
-        } // the zip isn't needed once unpacked
-    } cleanup{ zip, unpackDir };
+    // The zip isn't needed once unpacked.
+    const juce::ScopeGuard cleanup{ [&]
+                                    {
+                                        zip.deleteFile();
+                                        unpackDir.deleteRecursively();
+                                    } };
 
     // Download the pinned zip under the official asset name ("transkun_piano.mlpackage.zip"), staged to a
     // unique per-call file so concurrent ensureModelFolder() calls never unlink each other's archive.

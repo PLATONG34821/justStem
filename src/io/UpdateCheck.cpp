@@ -114,15 +114,11 @@ juce::String UpdateCheck::State::fetchLatestTag (State& s)
         if (s.stop.load()) return {};
         s.activeStream = &stream;
     }
-    struct StreamReset
-    {
-        State& st;
-        ~StreamReset()
-        {
-            const juce::ScopedLock sl (st.lock);
-            st.activeStream = nullptr;
-        }
-    } streamReset{ s };
+    const juce::ScopeGuard streamReset{ [&s]
+                                         {
+                                             const juce::ScopedLock sl (s.lock);
+                                             s.activeStream = nullptr;
+                                         } };
 
     if (!stream.connect (nullptr) || stream.getStatusCode() != 200 || s.stop.load()) return {};
 

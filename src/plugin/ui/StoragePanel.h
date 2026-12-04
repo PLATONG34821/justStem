@@ -5,10 +5,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-#include <condition_variable>
+#include <atomic>
 #include <cstdint>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 namespace juststem::ui
@@ -16,7 +14,7 @@ namespace juststem::ui
 /** Overlay listing what justStem keeps on disk, with buttons to free space:
     saved songs (moved to the Trash, after confirming), the CoreML cache, the YouTube tools and
     temporary downloads. */
-class StoragePanel final : public juce::Component, private juce::Timer
+class StoragePanel final : public juce::Component, private juce::Timer, private juce::Thread
 {
 public:
     /** @param songOpenHere  folder of the song open in this plug-in (can't be opened again)
@@ -55,6 +53,7 @@ private:
     void applyScanResult (const ScanResult&);
     void updateButtons();
     void timerCallback() override { stateChanged(); }
+    void run() override;
     juce::Rectangle<int> card() const;
     void confirm (const juce::String& title, const juce::String& message, const juce::String& action,
                   std::function<void()> then);
@@ -87,11 +86,6 @@ private:
     juce::OwnedArray<SongRow> rows;
     juce::Rectangle<int> songsHeader, otherArea;
 
-    std::mutex scanMutex;
-    std::condition_variable scanCv;
-    std::uint64_t scanGeneration = 0;
-    bool scanPending = false;
-    bool stopScan = false;
-    std::thread scanThread;
+    std::atomic<std::uint64_t> scanGeneration{ 0 };
 };
 } // namespace juststem::ui
