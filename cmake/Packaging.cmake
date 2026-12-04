@@ -87,6 +87,10 @@ function(juststem_package target)
                 "${JUSTSTEM_FLAC_LICENSE}" "${resources}/FLAC-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${neargye-semver_SOURCE_DIR}/LICENSE" "${resources}/Neargye-semver-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${signalsmith-linear_SOURCE_DIR}/LICENSE.txt" "${resources}/Signalsmith-Linear-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${signalsmith-stretch_SOURCE_DIR}/LICENSE.txt" "${resources}/Signalsmith-Stretch-LICENSE.txt"
             VERBATIM)
         if(JUSTSTEM_MODELS)
             add_custom_command(TARGET ${target} POST_BUILD
@@ -147,6 +151,10 @@ function(juststem_package target)
                 "${JUSTSTEM_FLAC_LICENSE}" "${model_dir}/FLAC-LICENSE.txt"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${neargye-semver_SOURCE_DIR}/LICENSE" "${model_dir}/Neargye-semver-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${signalsmith-linear_SOURCE_DIR}/LICENSE.txt" "${model_dir}/Signalsmith-Linear-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${signalsmith-stretch_SOURCE_DIR}/LICENSE.txt" "${model_dir}/Signalsmith-Stretch-LICENSE.txt"
             VERBATIM)
         if(WIN32)
             add_custom_command(TARGET ${target} POST_BUILD

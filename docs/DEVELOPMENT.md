@@ -14,7 +14,9 @@
 
 CMake downloads and SHA-256-verifies JUCE (`8.0.15`), ONNX Runtime (`1.32.0` on macOS/Linux,
 `Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FFmpeg
-(`8.1.4`), r8brain-free-src (`6.5`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
+(`8.1.4`), r8brain-free-src (`6.5`), libebur128 (`1.2.6`), libFLAC (`1.5.0`), libarchive (`3.8.11`),
+reproc, Signalsmith Linear (`0.6.4`), Signalsmith Stretch (`1.4.0`), Neargye semver (`1.0.1`), and
+CLI11 (`2.7.2`, developer CLI only).
 Choose a build directory whose absolute path has no spaces, as required by FFmpeg’s build system.
 
 ### 1. Prepare the models
@@ -106,14 +108,14 @@ songs or YouTube links from the terminal (see the usage header in [`tools/cli.cp
 
 | Path | Purpose |
 |---|---|
-| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Loudness.h`, `Dsp.*`, `Resampler.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.mm`). Plain C++ + ONNX Runtime, no JUCE. |
+| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Dsp.*`, `Resampler.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.mm`). Plain C++ + ONNX Runtime (plus `r8brain`, `libebur128`, Signalsmith), no JUCE. |
 | `src/io/` | Audio file I/O and downloads using JUCE (`AudioFiles.*`, `M4aDecoder.*`, `YouTube.*`, `ToolInstaller.*`, `Storage.*`, `UpdateCheck.*`, `AppPaths.h`, `SupportPaths.h`). |
 | `src/plugin/` | AudioProcessor, editor, background jobs, stem player, and UI (`PluginProcessor.*`, `PluginEditor.*`, `SongJob.*`, `SongResult.*`, `StemPlayer.*`, `Text.h`, `ui/*`). |
 | `tools/` | Developer executables, not shipped (`cli.cpp`, `selftest.cpp`, `uitest.cpp`, `host_test.cpp`, `Check.h`, `UiTest.h`). |
 | `scripts/` | Model fetching and ONNX / Core ML preparation (`fetch_model.sh`, `prepare_demucs_onnx.py`, `prepare_roformer_onnx.py`, `prepare_transkun_coreml.py`, `requirements.txt`). |
 | `resources/` | Embedded Inter fonts (`fonts/*.ttf`) and font/icon licences (`fonts/OFL-LICENSE.txt`, `icons/PHOSPHOR-LICENSE.txt`). |
 | `docs/` | This guide and the README screenshots (`docs/screenshots/*.png`). |
-| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `Packaging.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
+| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `FFmpeg.cmake`, `Archive.cmake`, `Flac.cmake`, `Packaging.cmake`, `SuiteCli.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
 | `.github/` | CI workflows for building, testing, signing/notarizing, packaging, and `justAudio` sync (`build.yml`, `notify-justaudio.yml`). |
 
 ## Where files go
@@ -190,13 +192,18 @@ writes transposed `.mid` files.
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): MIT
 - [Inter](https://rsms.me/inter/) font (embedded UI typeface): SIL Open Font License 1.1 — [`resources/fonts/OFL-LICENSE.txt`](../resources/fonts/OFL-LICENSE.txt)
 - [Phosphor Icons](https://phosphoricons.com) (UI icons in `src/plugin/ui/ThemeCore.cpp` and `Theme.cpp`): MIT — [`resources/icons/PHOSPHOR-LICENSE.txt`](../resources/icons/PHOSPHOR-LICENSE.txt)
-- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear): MIT
+- [Signalsmith Stretch 1.4.0](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear 0.6.4](https://github.com/Signalsmith-Audio/linear): MIT (`Signalsmith-Stretch-LICENSE.txt` and `Signalsmith-Linear-LICENSE.txt` bundled)
 - [FFmpeg](https://ffmpeg.org/): the bundled build uses GPL-3.0-or-later with justStem's AGPL-3.0.
   The exact upstream source archive accompanies releases. [FFmpeg.cmake](../cmake/FFmpeg.cmake)
   pins the archive and records the build configuration.
-- [libebur128](https://github.com/jiixyj/libebur128/tree/v1.2.6) (MIT) measures integrated LUFS, sample peak, true peak, and loudness range. Windows also uses its bundled BSD-licensed queue header.
-- [r8brain-free-src](https://github.com/avaneev/r8brain-free-src/blob/version-6.5/LICENSE) (MIT).
+- [libebur128](https://github.com/jiixyj/libebur128/tree/v1.2.6) (MIT) measures integrated LUFS, sample peak, true peak, and loudness range (`libebur128-LICENSE.txt` bundled; Windows also uses its bundled BSD-licensed queue header, `libebur128-queue-LICENSE.txt`).
+- [r8brain-free-src](https://github.com/avaneev/r8brain-free-src/blob/version-6.5/LICENSE) (MIT, `r8brain-LICENSE.txt` bundled).
   Sample rate converter designed by Aleksey Vaneev of Voxengo.
+- [libFLAC 1.5.0](https://github.com/xiph/flac/tree/1.5.0): BSD-3-Clause (`FLAC-LICENSE.txt` bundled)
+- [libarchive 3.8.11](https://github.com/libarchive/libarchive/tree/v3.8.11): BSD-2-Clause (`libarchive-LICENSE.txt` bundled; Windows builds without system zlib also bundle [zlib 1.3.2](https://github.com/madler/zlib/tree/v1.3.2), zlib license, `zlib-LICENSE.txt`)
+- [reproc](https://github.com/DaanDeMeyer/reproc): MIT (`reproc-LICENSE.txt` bundled)
+- [Neargye semver 1.0.1](https://github.com/Neargye/semver/tree/v1.0.1): MIT (`Neargye-semver-LICENSE.txt` bundled)
+- [CLI11 2.7.2](https://github.com/CLIUtils/CLI11/tree/v2.7.2): BSD-3-Clause (developer `juststem_cli` only, not shipped)
 - [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft Software License Terms (`DirectML.dll`)
 - [HT-Demucs](https://github.com/facebookresearch/demucs) / [StemSplitio ONNX export](https://huggingface.co/StemSplitio/htdemucs-6s-onnx): MIT
 - BS-RoFormer SW 6-stem ([elicwhite ONNX export](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx), MIT code): weights have no stated licence (originally rehosted as `jarredou/BS-ROFO-SW-Fixed`, `license: unknown`, now deleted); justStem treats the weights as CC-BY-NC-SA-4.0 (non-commercial use only).
