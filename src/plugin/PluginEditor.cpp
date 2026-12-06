@@ -514,7 +514,7 @@ void justStemEditor::refreshAll()
                                         : juce::String (t > 0 ? "+" : "") +
                                               juce::String (t)); // icon only, plus the shift when transposed
     saveAllButton.setTooltip (t == 0 ? "Save all the stems to a folder as WAVs"
-                                     : "Save all the stems pitch-shifted to the transposed key");
+                                     : "Save all the stems pitch-shifted to the transposed key (drums unshifted)");
     chordView.setVisible (song != nullptr && chordsShown);
     chordView.setTranspose (proc.getTranspose());
     resized(); // the top bar and the stems header depend on what's visible
@@ -550,27 +550,44 @@ void justStemEditor::refreshAll()
     {
         shownSong = song;
         songTitle.setSong (song);
-        for (int i = 0; i < numStems; ++i)
-            rows[i]->setFile (song->stemFile (stemOrder[(size_t) i]));
-        rows[numStems]->setFile (song->fullMixFile());
-        rows[numStems + 1]->setFile (song->instrumentalFile());
         chordView.setSong (song);
     }
+    // While transposed, a drag hands the DAW the pitch-shifted files, made in the background (see
+    // TransposedFiles); the drums stay unshifted, so they're dragged from the song's own file.
+    auto& shifted = proc.transposedFiles();
+    shifted.request (song, t);
     if (song != nullptr)
     {
+        const bool ready = t == 0 || shifted.isReady();
+        const auto pick = [&] (const juce::File& original, const juce::File& transposedFile)
+        { return t == 0 ? original : transposedFile; };
+        for (int i = 0; i < numStems; ++i)
+        {
+            const auto stem = stemOrder[(size_t) i];
+            const bool drums = stem == Stem::Drums;
+            rows[i]->setFile (drums ? song->stemFile (stem) : pick (song->stemFile (stem), shifted.stemFile (stem)));
+        }
+        rows[numStems]->setFile (pick (song->fullMixFile(), shifted.fullMixFile()));
+        rows[numStems + 1]->setFile (pick (song->instrumentalFile(), shifted.instrumentalFile()));
+
         // MIDI handles while MIDI is on, or when the song has MIDI from before; none otherwise.
         const bool songHasMidi = std::any_of (midiStems.begin(), midiStems.end(), [&] (const MidiStem& m)
                                               { return song->midiFile (m.stem).existsAsFile(); });
         for (const auto& m : midiStems)
         {
             const auto i = (int) (std::find (stemOrder.begin(), stemOrder.end(), m.stem) - stemOrder.begin());
-            rows[i]->setMidiFile (song->midiFile (m.stem), proc.getMidi() || songHasMidi);
+            // While the transposed files are being made there's no MIDI to drag yet (a missing one is
+            // crossed out, as for a stem without notes).
+            const auto file = t == 0 ? song->midiFile (m.stem)
+                                     : song->midiFile (m.stem).existsAsFile() ? shifted.midiFile (m.stem) : juce::File();
+            rows[i]->setMidiFile (file, proc.getMidi() || songHasMidi);
         }
-    }
-    for (auto* row : rows)
-    {
-        row->setTransposed (t != 0);
-        row->refresh();
+        for (int i = 0; i < rows.size(); ++i)
+        {
+            const bool drums = i < numStems && stemOrder[(size_t) i] == Stem::Drums;
+            rows[i]->setTransposed (drums ? 0 : t, ready);
+            rows[i]->refresh();
+        }
     }
     updateGauge();
     updatePlayerBar();

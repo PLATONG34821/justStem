@@ -10,6 +10,9 @@ namespace
 {
 constexpr float pi = juce::MathConstants<float>::pi;
 
+/** "+3" or "-2". */
+juce::String keyShift (int semitones) { return juce::String (semitones > 0 ? "+" : "") + juce::String (semitones); }
+
 /** Angles for a 270° gauge: from 225° (bottom-left) clockwise to 135° (bottom-right). */
 constexpr float gaugeStart = -0.75f * pi, gaugeEnd = 0.75f * pi;
 
@@ -329,24 +332,32 @@ void StemRow::setMidiFile (const juce::File& f, bool canHaveMidi)
 
 void StemRow::updateMidiText()
 {
+    if (semitones != 0 && !transposedReady)
+    {
+        midi.setTooltip ("Preparing the transposed notes (MIDI)...");
+        midi.setTitle ("Preparing " + name + " MIDI");
+        return;
+    }
     if (!midi.getFile().existsAsFile())
     {
         midi.setTooltip ("No MIDI for this stem (it's almost silent, or MIDI was off when the song was split)");
         midi.setTitle ("No MIDI for " + name);
         return;
     }
-    const juce::String note = transposed ? " (original key; use Save all for transposed MIDI)" : "";
+    juce::String note;
+    if (semitones != 0) note = transposedReady ? " (transposed " + keyShift (semitones) + ")" : " (preparing the transposed notes...)";
     midi.setTooltip ("Drag the notes (MIDI) onto a track in your DAW" + note);
     midi.setTitle ("Drag " + name + " MIDI onto a track" + note);
 }
 
-void StemRow::setTransposed (bool isTransposed)
+void StemRow::setTransposed (int shift, bool ready)
 {
-    transposed = isTransposed;
-    drag.setTooltip (transposed ? "Drag onto a track in your DAW (original key; use Save all for transposed stems)"
-                                : "Drag onto a track in your DAW");
-    drag.setTitle ("Drag " + name + " onto a track" +
-                   (transposed ? " (original key; use Save all for transposed stems)" : ""));
+    semitones = shift;
+    transposedReady = ready;
+    juce::String note;
+    if (shift != 0) note = ready ? " (transposed " + keyShift (shift) + ")" : " (preparing the transposed file...)";
+    drag.setTooltip ("Drag onto a track in your DAW" + note);
+    drag.setTitle ("Drag " + name + " onto a track" + note);
     updateMidiText();
 }
 

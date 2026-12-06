@@ -159,13 +159,15 @@ bool saveTransposedStems (const SongResult& song, int semitones, const juce::Fil
 {
     if (!dir.createDirectory()) throw std::runtime_error ("Couldn't create " + dir.getFullPathName().toStdString());
 
-    // The stems are independent, so a few are shifted at once (three at a time, which keeps the extra
-    // memory to three shifted stems). They're written in order on this thread, which also reports the
-    // progress and passes a cancel on to the threads. The files are the same as one at a time.
+    // Drums stay unshifted; the 5 pitched stems are independent, so a few are shifted at once (three
+    // at a time, which keeps the extra memory to three shifted stems). They're written in order on this
+    // thread, which also reports the progress and passes a cancel on to the threads.
+    constexpr std::array<Stem, numStems - 1> pitchedStems{ Stem::Vocals, Stem::Bass, Stem::Guitar, Stem::Piano,
+                                                           Stem::Other };
     constexpr std::size_t atOnce = 3;
-    std::array<std::atomic<double>, numStems> fraction{};
+    std::array<std::atomic<double>, pitchedStems.size()> fraction{};
     std::atomic<bool> cancelled{ false };
-    std::array<std::future<StereoAudio>, numStems> shifting;
+    std::array<std::future<StereoAudio>, pitchedStems.size()> shifting;
     // However this returns (done, cancelled, or an error writing), shifting still going stops before
     // `shifting` waits for it.
     const juce::ScopeGuard stopOnExit{ [&cancelled] { cancelled = true; } };
@@ -174,12 +176,13 @@ bool saveTransposedStems (const SongResult& song, int semitones, const juce::Fil
         shifting[i] = std::async (std::launch::async,
                                   [&, i]
                                   {
-                                      return pitchShift (song.stems.at (stemOrder[i]), (float) semitones, sampleRate,
+                                      return pitchShift (song.stems.at (pitchedStems[i]), (float) semitones, sampleRate,
                                                          [&, i] (double f)
                                                          {
                                                              fraction[i] = f;
                                                              return !cancelled.load();
-                                                         });
+                                                         },
+                                                         pitchedStems[i] == Stem::Vocals); // a voice keeps its timbre
                                   });
     };
     auto report = [&]
@@ -187,20 +190,21 @@ bool saveTransposedStems (const SongResult& song, int semitones, const juce::Fil
         double sum = 0;
         for (const auto& f : fraction)
             sum += f.load();
-        if (!progress (0.9 * sum / (double) numStems)) cancelled = true;
+        if (!progress (0.9 * sum / (double) pitchedStems.size())) cancelled = true;
     };
-    for (std::size_t i = 0; i < std::min (atOnce, stemOrder.size()); ++i)
+    for (std::size_t i = 0; i < std::min (atOnce, pitchedStems.size()); ++i)
         start (i);
 
     StemMap shiftedStems;
-    for (std::size_t i = 0; i < stemOrder.size(); ++i)
+    shiftedStems[Stem::Drums] = song.stems.at (Stem::Drums);
+    for (std::size_t i = 0; i < pitchedStems.size(); ++i)
     {
         while (shifting[i].wait_for (std::chrono::milliseconds (100)) != std::future_status::ready)
             report();
         auto shifted = shifting[i].get();
         if (cancelled) return false; // the other threads stop at their next progress check
-        if (i + atOnce < stemOrder.size()) start (i + atOnce);
-        shiftedStems[stemOrder[i]] = std::move (shifted);
+        if (i + atOnce < pitchedStems.size()) start (i + atOnce);
+        shiftedStems[pitchedStems[i]] = std::move (shifted);
         report();
     }
 

@@ -62,9 +62,9 @@ void saveSong (const SongResult& song);
     to cancel. Returns false if cancelled. Throws std::runtime_error. */
 bool copyStems (const SongResult& song, const juce::File& dir, const std::function<bool (double)>& progress);
 
-/** Write the stems, the instrumental and the full mix pitch-shifted by `semitones` (same names, same length),
-    and the MIDI files moved by as much, into `dir`. `progress` gets 0..1 and returns false to cancel. Returns false if cancelled.
-    Throws std::runtime_error. */
+/** Write the pitched stems, the instrumental and the full mix pitch-shifted by `semitones` (drums stay
+    unshifted; same names, same length), and the MIDI files moved by as much, into `dir`. `progress` gets
+    0..1 and returns false to cancel. Returns false if cancelled. Throws std::runtime_error. */
 bool saveTransposedStems (const SongResult& song, int semitones, const juce::File& dir,
                           const std::function<bool (double)>& progress);
 

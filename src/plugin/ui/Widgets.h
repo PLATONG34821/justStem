@@ -133,6 +133,7 @@ public:
     }
     void setFile (juce::File f)
     {
+        if (f == file && fileExists == f.existsAsFile()) return;
         file = std::move (f);
         fileExists = file.existsAsFile();
         setMouseCursor (fileExists ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
@@ -168,7 +169,9 @@ public:
         shows crossed out while there's none (an almost silent stem, a failed one, or a song split
         before justStem made MIDI). Other stems have no MIDI handle. */
     void setMidiFile (const juce::File& f, bool canHaveMidi);
-    void setTransposed (bool transposed);
+    /** How the row's files relate to the key: `semitones` 0 = the song's own files; otherwise the files are
+        the transposed ones, which aren't there yet while `ready` is false. */
+    void setTransposed (int semitones, bool ready);
     void refresh();
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -180,7 +183,8 @@ private:
     const juce::Path* icon = nullptr; // rows without a player
     juce::TextButton muteButton{ "M" }, soloButton{ "S" };
     void updateMidiText();
-    bool transposed = false;
+    int semitones = 0;
+    bool transposedReady = true;
     SegmentBar volume;
     DragHandle drag, midi{ icons::pianoKeys() };
 };

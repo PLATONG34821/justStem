@@ -107,6 +107,7 @@ set(JUSTSTEM_PLUGIN_SOURCES
     src/plugin/SongJob.cpp
     src/plugin/SongResult.cpp
     src/plugin/StemPlayer.cpp
+    src/plugin/TransposedFiles.cpp
     src/plugin/ui/ChordView.cpp
     src/plugin/ui/PlayerBar.cpp
     src/plugin/ui/SaveStems.cpp

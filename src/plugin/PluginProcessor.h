@@ -3,6 +3,7 @@
 #include "../io/UpdateCheck.h"
 #include "SongJob.h"
 #include "StemPlayer.h"
+#include "TransposedFiles.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -55,6 +56,8 @@ public:
     }
     juststem::SongResultPtr getSong() const { return song; }
     juststem::StemPlayer& player() { return stemPlayer; }
+    /** The pitch-shifted files for drag and drop while the song is transposed (the editor asks for them). */
+    juststem::TransposedFiles& transposedFiles() { return transposedCache; }
     void exportStems (const juce::File& dest, juce::Component* editor = nullptr);
     bool isExporting() const { return stemExport != nullptr; }
     /** HQ mode splits with BS-RoFormer instead of HT-Demucs (saved with the DAW project). */
@@ -134,6 +137,7 @@ private:
     juststem::StemPlayer stemPlayer;
     std::unique_ptr<juststem::SongJob> job;
     std::unique_ptr<juststem::ui::StemExport> stemExport;
+    juststem::TransposedFiles transposedCache{ [this] { sendChangeMessage(); } };
     juststem::SongResultPtr song; // set on the message thread, under songLock
     juce::File pendingFolder;     // target song folder while a restore/reload is in flight, under songLock
     // Hosts may save or restore the state on any thread, which reads `song` while a job replaces it.

@@ -24,7 +24,7 @@ public:
           onFinished (std::move (finished))
     {
         setStatusMessage (semis == 0 ? "Copying 6 stems, the instrumental, the full mix and the MIDI..."
-                                     : "Pitch-shifting 6 stems, the instrumental, the full mix and the MIDI...");
+                                     : "Pitch-shifting 5 stems (keeping drums), the instrumental, the full mix and the MIDI...");
     }
 
     ~SaveStems() override

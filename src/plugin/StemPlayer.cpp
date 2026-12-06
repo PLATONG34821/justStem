@@ -15,15 +15,28 @@ void StemPlayer::prepare (double rate, int maxBlock)
     const int need = (int) std::ceil (maxBlock * sampleRate / rate) + 16;
     mixL.assign ((size_t) need, 0.0f);
     mixR.assign ((size_t) need, 0.0f);
+    drumsMixL.assign ((size_t) need, 0.0f);
+    drumsMixR.assign ((size_t) need, 0.0f);
+    vocalsMixL.assign ((size_t) need, 0.0f);
+    vocalsMixR.assign ((size_t) need, 0.0f);
     const int maxFade = std::max (1, (int) std::ceil (rate * 0.004));
     fadeL.assign ((size_t) maxFade, 0.0f);
     fadeR.assign ((size_t) maxFade, 0.0f);
     fadePos = fadeLen = 0;
     out.setSize (2, maxBlock);
     shifted.setSize (2, maxBlock);
-    interpL.reset();
-    interpR.reset();
+    drumsOut.setSize (2, maxBlock);
+    vocalsOut.setSize (2, maxBlock);
+    vocalsShifted.setSize (2, maxBlock);
+    resetInterps();
     shifter.prepare (2, rate, maxBlock, true);
+    vocalShifter.prepare (2, rate, maxBlock, true);
+    vocalShifter.setPreserveFormants (true);
+    // Both shifters use the same preset, so the same latency; the drums wait as long as the longer one.
+    const int delay = std::max (0, std::max (shifter.latency(), vocalShifter.latency()));
+    drumDelayL.assign ((size_t) delay, 0.0f);
+    drumDelayR.assign ((size_t) delay, 0.0f);
+    drumDelayPos = 0;
     // The shifter starts over, so playback stops reading ahead and re-primes at the current position.
     position = std::max<juce::int64> (0, position - readAhead);
     shiftedBy = 0;
@@ -66,13 +79,20 @@ float StemPlayer::targetGain (int i) const
     return volume[(size_t) i];
 }
 
-void StemPlayer::fillResampled (int numOut)
+void StemPlayer::fillResampled (int numOut, bool split)
 {
     const juce::int64 len = length, pos = position;
     const double ratio = sampleRate / hostRate;
     const int need = std::min ((int) std::ceil (numOut * ratio) + 8, (int) mixL.size());
     std::fill (mixL.begin(), mixL.begin() + need, 0.0f);
     std::fill (mixR.begin(), mixR.begin() + need, 0.0f);
+    if (split)
+    {
+        std::fill (drumsMixL.begin(), drumsMixL.begin() + need, 0.0f);
+        std::fill (drumsMixR.begin(), drumsMixR.begin() + need, 0.0f);
+        std::fill (vocalsMixL.begin(), vocalsMixL.begin() + need, 0.0f);
+        std::fill (vocalsMixR.begin(), vocalsMixR.begin() + need, 0.0f);
+    }
     const int avail = (int) std::clamp<juce::int64> (len - pos, 0, need);
     // ~5 ms per unit gain change at 44.1 kHz, independent of the host's block or sub-block size.
     constexpr float maxGainStep = 1.0f / (0.005f * (float) sampleRate);
@@ -82,15 +102,19 @@ void StemPlayer::fillResampled (int numOut)
         {
             const float g0 = currentGain[(size_t) i], g1 = targetGain (i);
             if (juce::exactlyEqual (g0, 0.0f) && juce::exactlyEqual (g1, 0.0f)) continue;
-            const auto& st = song->stems.at (stemOrder[(size_t) i]);
+            const auto stem = stemOrder[(size_t) i];
+            const bool toDrums = split && stem == Stem::Drums, toVocals = split && stem == Stem::Vocals;
+            auto& dstL = toDrums ? drumsMixL : toVocals ? vocalsMixL : mixL;
+            auto& dstR = toDrums ? drumsMixR : toVocals ? vocalsMixR : mixR;
+            const auto& st = song->stems.at (stem);
             const float* l = st.left.data() + pos;
             const float* r = st.right.data() + pos;
             if (juce::exactlyEqual (g0, g1))
             {
                 for (int k = 0; k < avail; ++k)
                 {
-                    mixL[(size_t) k] += l[k] * g0;
-                    mixR[(size_t) k] += r[k] * g0;
+                    dstL[(size_t) k] += l[k] * g0;
+                    dstR[(size_t) k] += r[k] * g0;
                 }
             }
             else
@@ -100,8 +124,8 @@ void StemPlayer::fillResampled (int numOut)
                 for (int k = 0; k < avail; ++k)
                 {
                     g = step > 0.0f ? std::min (g + step, g1) : std::max (g + step, g1);
-                    mixL[(size_t) k] += l[k] * g;
-                    mixR[(size_t) k] += r[k] * g;
+                    dstL[(size_t) k] += l[k] * g;
+                    dstR[(size_t) k] += r[k] * g;
                 }
                 currentGain[(size_t) i] = g;
             }
@@ -114,19 +138,65 @@ void StemPlayer::fillResampled (int numOut)
     }
     const int used = interpL.process (ratio, mixL.data(), out.getWritePointer (0), numOut);
     interpR.process (ratio, mixR.data(), out.getWritePointer (1), numOut);
+    if (split)
+    {
+        drumInterpL.process (ratio, drumsMixL.data(), drumsOut.getWritePointer (0), numOut);
+        drumInterpR.process (ratio, drumsMixR.data(), drumsOut.getWritePointer (1), numOut);
+        vocalInterpL.process (ratio, vocalsMixL.data(), vocalsOut.getWritePointer (0), numOut);
+        vocalInterpR.process (ratio, vocalsMixR.data(), vocalsOut.getWritePointer (1), numOut);
+    }
     position = pos + used;
+}
+
+void StemPlayer::pushDrumDelay (int numOut, bool addToOut)
+{
+    const int delayLen = (int) drumDelayL.size();
+    const float* dL = drumsOut.getReadPointer (0);
+    const float* dR = drumsOut.getReadPointer (1);
+    if (delayLen <= 0)
+    {
+        if (addToOut)
+        {
+            out.addFrom (0, 0, dL, numOut);
+            out.addFrom (1, 0, dR, numOut);
+        }
+        return;
+    }
+    float* outL = out.getWritePointer (0);
+    float* outR = out.getWritePointer (1);
+    for (int k = 0; k < numOut; ++k)
+    {
+        const float delayedL = drumDelayL[(size_t) drumDelayPos];
+        const float delayedR = drumDelayR[(size_t) drumDelayPos];
+        drumDelayL[(size_t) drumDelayPos] = dL[k];
+        drumDelayR[(size_t) drumDelayPos] = dR[k];
+        if (++drumDelayPos == delayLen) drumDelayPos = 0;
+        if (addToOut)
+        {
+            outL[k] += delayedL;
+            outR[k] += delayedR;
+        }
+    }
 }
 
 void StemPlayer::renderBlock (int numOut)
 {
-    fillResampled (numOut);
-    if (shiftedBy != 0)
+    const bool shift = shiftedBy != 0;
+    fillResampled (numOut, shift);
+    if (shift)
     {
         const float* ins[]{ out.getReadPointer (0), out.getReadPointer (1) };
         float* outs[]{ shifted.getWritePointer (0), shifted.getWritePointer (1) };
         shifter.process (ins, outs, numOut);
-        out.copyFrom (0, 0, shifted, 0, 0, numOut);
-        out.copyFrom (1, 0, shifted, 1, 0, numOut);
+        const float* vIns[]{ vocalsOut.getReadPointer (0), vocalsOut.getReadPointer (1) };
+        float* vOuts[]{ vocalsShifted.getWritePointer (0), vocalsShifted.getWritePointer (1) };
+        vocalShifter.process (vIns, vOuts, numOut);
+        for (int c = 0; c < 2; ++c)
+        {
+            out.copyFrom (c, 0, shifted, c, 0, numOut);
+            out.addFrom (c, 0, vocalsShifted, c, 0, numOut);
+        }
+        pushDrumDelay (numOut, true);
     }
 }
 
@@ -176,22 +246,39 @@ void StemPlayer::captureFade()
     fadeLen = total;
 }
 
+void StemPlayer::resetInterps()
+{
+    interpL.reset();
+    interpR.reset();
+    drumInterpL.reset();
+    drumInterpR.reset();
+    vocalInterpL.reset();
+    vocalInterpR.reset();
+}
+
 void StemPlayer::primeShifter (juce::int64 targetPos)
 {
     targetPos = juce::jlimit<juce::int64> (0, length.load(), targetPos);
     for (int i = 0; i < numStems; ++i)
         currentGain[(size_t) i] = targetGain (i);
-    interpL.reset();
-    interpR.reset();
+    resetInterps();
     shifter.reset();
+    vocalShifter.reset();
+    std::fill (drumDelayL.begin(), drumDelayL.end(), 0.0f);
+    std::fill (drumDelayR.begin(), drumDelayR.end(), 0.0f);
+    drumDelayPos = 0;
     position = targetPos;
     const float* ins[]{ out.getReadPointer (0), out.getReadPointer (1) };
     float* outs[]{ shifted.getWritePointer (0), shifted.getWritePointer (1) };
+    const float* vIns[]{ vocalsOut.getReadPointer (0), vocalsOut.getReadPointer (1) };
+    float* vOuts[]{ vocalsShifted.getWritePointer (0), vocalsShifted.getWritePointer (1) };
     for (int left = shifter.latency(); left > 0;)
     {
         const int step = std::min (left, preparedBlock);
-        fillResampled (step);
+        fillResampled (step, true);
         shifter.process (ins, outs, step);
+        vocalShifter.process (vIns, vOuts, step);
+        pushDrumDelay (step, false);
         left -= step;
     }
     readAhead = position.load() - targetPos;
@@ -249,12 +336,12 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
             position = audible;
             readAhead = 0;
             primed = false;
-            interpL.reset();
-            interpR.reset();
+            resetInterps();
         }
         else
         {
             shifter.setSemitones ((float) t);
+            vocalShifter.setSemitones ((float) t);
             if (shiftedBy == 0) needPrime = true;
         }
         shiftedBy = t;
@@ -281,8 +368,7 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
             else
             {
                 position = audible;
-                interpL.reset();
-                interpR.reset();
+                resetInterps();
             }
         }
     }
@@ -296,8 +382,7 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
             position = audible;
             readAhead = 0;
             primed = false;
-            interpL.reset();
-            interpR.reset();
+            resetInterps();
         }
     }
     if (active && !wasActive && shiftedBy != 0 && !primed) needPrime = true;
@@ -306,8 +391,7 @@ void StemPlayer::process (juce::AudioBuffer<float>& buffer, double hostSeconds)
         position = audible;
         readAhead = 0;
         primed = false;
-        interpL.reset();
-        interpR.reset();
+        resetInterps();
     }
     wasActive = active;
     if (!active)

@@ -181,10 +181,21 @@ fallback. If MIDI fails on a stem, the split still succeeds and logs the fallbac
 
 ### Transpose
 
-Live stem preview uses Signalsmith Stretch (`PitchShifter`) and reads ahead by the shifter's
-latency so playback stays aligned with the DAW transport. With non-zero **Transpose**, **Save all**
-runs offline `pitchShift` across stems (three at a time) into a new folder as 24-bit WAVs and
-writes transposed `.mid` files.
+Live stem preview uses Signalsmith Stretch (`PitchShifter`) on the pitched stems (`vocals`, `bass`,
+`guitar`, `piano`, `other`), leaving `drums` unshifted through a matching delay line so playback
+stays aligned with the DAW transport. The vocals go through their own shifter with formant
+preservation on (`setPreserveFormants`), so a voice keeps its size at larger shifts; the other
+stems, which are chords and bass, go through a second one without it. With non-zero **Transpose**,
+**Save all** runs offline `pitchShift` across the 5 pitched stems (three at a time, vocals with formant
+preservation, keeping `drums` unshifted) into a new folder as 24-bit WAVs and writes transposed `.mid`
+files.
+
+Drag and drop follows the key too: while the song is transposed, `TransposedFiles` (owned by the
+processor, asked for by the editor) renders the same files in the background, after a short pause so
+stepping through keys only renders the last one, into `<song folder>/transposed (+3)`. The drag
+handles of the pitched stems, the full mix, the instrumental and the MIDI are crossed out or dimmed with a
+"preparing" tooltip until it is ready; the drums are always dragged from the song's own file. Only the
+latest key is kept: a new one, or going back to 0, removes the folder.
 
 ## Third-party licences
 

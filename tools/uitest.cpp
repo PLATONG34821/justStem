@@ -156,6 +156,165 @@ static void runOfflineRegressionChecks()
         check (finite, "StemPlayer survives extreme prepare rates, followHost toggles and transpose");
     }
 
+    // 2b. Transpose keeps drums unshifted (and time-aligned) in both StemPlayer and saveTransposedStems.
+    {
+        auto drumSong = std::make_shared<juststem::SongResult>();
+        const std::size_t n2 = (std::size_t) juststem::sampleRate * 2;
+        drumSong->durationSeconds = 2.0;
+        for (auto stem : juststem::stemOrder)
+        {
+            drumSong->stems[stem].left.assign (n2, 0.0f);
+            drumSong->stems[stem].right.assign (n2, 0.0f);
+        }
+        auto& v = drumSong->stems[juststem::Stem::Vocals];
+        auto& d = drumSong->stems[juststem::Stem::Drums];
+        for (std::size_t i = 0; i < n2; ++i)
+        {
+            // A voice-like tone (220 Hz and its harmonics): the vocals are shifted with their formants kept,
+            // which a single sine, with no spectral envelope to speak of, can't show.
+            float tv = 0.0f;
+            for (int h = 1; h <= 8; ++h)
+                tv += 0.2f / (float) h *
+                      std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) h * (float) i /
+                                (float) juststem::sampleRate);
+            const float td = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 200.0f * (float) i /
+                                               (float) juststem::sampleRate);
+            v.left[i] = v.right[i] = tv;
+            // Drums only at [0, 70 ms), [0.5 s, 1.5 s), and [1.93 s, 2.00 s) so we check both pitch and edge timing.
+            if (i < (std::size_t) (juststem::sampleRate * 0.07) ||
+                (i >= (std::size_t) (juststem::sampleRate * 0.50) &&
+                 i < (std::size_t) (juststem::sampleRate * 1.50)) ||
+                i >= (std::size_t) (juststem::sampleRate * 1.93))
+            {
+                d.left[i] = d.right[i] = td;
+            }
+        }
+
+        auto toneAmp = [] (const std::vector<float>& x, std::size_t a, std::size_t b, double freq, double rate)
+        {
+            double re = 0.0, im = 0.0;
+            for (std::size_t i = a; i < b; ++i)
+            {
+                const double ph = 2.0 * juce::MathConstants<double>::pi * freq * (double) (i - a) / rate;
+                re += (double) x[i] * std::cos (ph);
+                im += (double) x[i] * std::sin (ph);
+            }
+            return std::sqrt (re * re + im * im) / (double) std::max<std::size_t> (1, b - a);
+        };
+        // Fundamental of a voice-like tone by autocorrelation (a tone with harmonics has no single clean
+        // frequency to measure; its pitch is where it repeats).
+        auto pitchOf = [] (const std::vector<float>& x, std::size_t a, std::size_t len, double rate)
+        {
+            if (x.size() < a + len + (std::size_t) (rate / 80.0)) return 0.0;
+            const auto minLag = (std::size_t) (rate / 1000.0), maxLag = (std::size_t) (rate / 80.0);
+            std::vector<double> corr (maxLag + 1, 0.0);
+            double best = 0.0;
+            for (std::size_t lag = minLag; lag <= maxLag; ++lag)
+            {
+                double c = 0.0;
+                for (std::size_t i = a; i < a + len; ++i)
+                    c += (double) x[i] * (double) x[i + lag];
+                corr[lag] = c;
+                best = std::max (best, c);
+            }
+            // The first clear peak, not a later multiple of the period.
+            for (std::size_t lag = minLag + 1; lag < maxLag; ++lag)
+                if (corr[lag] >= 0.9 * best && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1])
+                    return rate / (double) lag;
+            return 0.0;
+        };
+        auto rmsSlice = [] (const std::vector<float>& x, std::size_t a, std::size_t b)
+        {
+            double e = 0.0;
+            for (std::size_t i = a; i < b; ++i)
+                e += (double) x[i] * x[i];
+            return std::sqrt (e / (double) std::max<std::size_t> (1, b - a));
+        };
+
+        juststem::StemPlayer p;
+        p.prepare (48000.0, 512);
+        p.setSong (drumSong);
+        p.setTranspose (12);
+        auto renderVec = [&] (int blocks)
+        {
+            juce::AudioBuffer<float> buf (2, 512);
+            std::vector<float> y;
+            for (int b = 0; b < blocks; ++b)
+            {
+                buf.clear();
+                p.process (buf, -1.0);
+                y.insert (y.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
+            }
+            return y;
+        };
+
+        p.setSolo (1, true); // Drums
+        p.setPlaying (true);
+        const auto drumStart = renderVec (8); // ~85 ms
+        p.seek (0.6);
+        const auto drumMid = renderVec (48); // ~512 ms
+        p.seek (1.85);
+        const auto drumEnd = renderVec (20); // past 2.00 s
+        const double d200 = toneAmp (drumMid, 4800, drumMid.size(), 200.0, 48000.0);
+        const double d400 = toneAmp (drumMid, 4800, drumMid.size(), 400.0, 48000.0);
+        check (d200 > 0.08 && d400 < d200 * 0.1,
+               "StemPlayer keeps drums unshifted when transposed (200 Hz=" + juce::String (d200, 3) +
+                   ", 400 Hz=" + juce::String (d400, 3) + ")");
+        check (rmsSlice (drumStart, 0, 3360) > 0.05 && rmsSlice (drumEnd, 3840, 7200) > 0.05 && !p.isPlaying(),
+               "StemPlayer keeps unshifted drums aligned at start and end edges");
+
+        p.setSolo (1, false);
+        p.setSolo (0, true); // Vocals
+        p.seek (0.6);
+        p.setPlaying (true);
+        const auto vocMid = renderVec (48);
+        const double vPitch = pitchOf (vocMid, 4800, 12000, 48000.0);
+        check (rmsSlice (vocMid, 4800, vocMid.size()) > 0.05 && std::abs (vPitch - 440.0) < 12.0,
+               "StemPlayer still pitch-shifts vocals when transposed +12 (220 Hz voice -> " +
+                   juce::String (vPitch, 1) + " Hz)");
+
+        const auto exportDir = root.getChildFile ("transposed-drum-check");
+        exportDir.deleteRecursively();
+        const bool saved = juststem::saveTransposedStems (*drumSong, 12, exportDir, [] (double) { return true; });
+        const auto exportedDrums = juststem::loadAudioFile (exportDir.getChildFile ("drums.wav"));
+        const auto exportedVocals = juststem::loadAudioFile (exportDir.getChildFile ("vocals.wav"));
+        float maxDrumDiff = 0.0f;
+        if (exportedDrums.size() == d.size())
+            for (std::size_t i = 0; i < d.size(); ++i)
+                maxDrumDiff = std::max (maxDrumDiff, std::abs (exportedDrums.left[i] - d.left[i]));
+        const double ePitch = pitchOf (exportedVocals.left, (std::size_t) (juststem::sampleRate * 0.5), 22050,
+                                       (double) juststem::sampleRate);
+        exportDir.deleteRecursively();
+        check (saved && exportedDrums.size() == d.size() && maxDrumDiff < 1e-4f && std::abs (ePitch - 440.0) < 12.0,
+               "saveTransposedStems keeps drums.wav identical while pitch-shifting vocals.wav (voice -> " +
+                   juce::String (ePitch, 1) + " Hz)");
+
+        // Drag and drop gets real transposed files, made in the background, and loses them at key 0.
+        const auto dragFolder = root.getChildFile ("drag-song");
+        dragFolder.deleteRecursively();
+        dragFolder.createDirectory();
+        drumSong->folder = dragFolder;
+        {
+            juststem::TransposedFiles files ([] {});
+            files.request (drumSong, 12);
+            const bool preparingFirst = files.isPreparing() && !files.isReady() && files.stemFile (juststem::Stem::Vocals) == juce::File();
+            pumpUntil ([&] { return files.isReady(); }, 60000);
+            const auto vocalsFile = files.stemFile (juststem::Stem::Vocals);
+            const auto dragVocals = juststem::loadAudioFile (vocalsFile);
+            const double dragPitch = pitchOf (dragVocals.left, (std::size_t) (juststem::sampleRate * 0.5), 22050,
+                                              (double) juststem::sampleRate);
+            check (preparingFirst && files.isReady() && !files.isPreparing() && std::abs (dragPitch - 440.0) < 12.0 &&
+                       files.instrumentalFile().existsAsFile() && files.fullMixFile().existsAsFile(),
+                   "TransposedFiles makes the pitch-shifted files for drag and drop in the background");
+            files.request (drumSong, 0);
+            check (!files.isReady() && !dragFolder.getChildFile ("transposed (+12)").exists(),
+                   "TransposedFiles removes them when the key goes back to 0");
+            files.request (drumSong, 5);
+            files.request (drumSong, 0); // changed before it renders: no files, and the dtor cancels cleanly
+        }
+        dragFolder.deleteRecursively();
+    }
+
     // 3. SongJob::abandon stress + off-thread justStemProcessor destruction during active SongJob.
     {
         for (int i = 0; i < 4; ++i)
@@ -674,20 +833,28 @@ int main (int argc, char** argv)
     check (proc->getTranspose() == 2, "transpose +2");
     check (hostListener.nonParamChanges > afterPlayerChanges + 2, "transpose notifies the host");
     {
-        juststem::ui::DragHandle* firstHandle = nullptr;
-        std::function<void (juce::Component&)> findDrag = [&] (juce::Component& c)
-        {
-            for (auto* child : c.getChildren())
-            {
-                if (firstHandle == nullptr)
-                    if (auto* d = dynamic_cast<juststem::ui::DragHandle*> (child)) firstHandle = d;
-                findDrag (*child);
-            }
-        };
-        findDrag (*editor);
-        check (firstHandle != nullptr && firstHandle->getTooltip().contains ("original key") &&
-                   firstHandle->getTooltip().contains ("Save all"),
-               "drag handle notes original key and Save all when transposed");
+        juststem::ui::DragHandle* vocalsHandle = nullptr;
+        juststem::ui::DragHandle* drumsHandle = nullptr;
+        for (auto* child : editor->getChildren())
+            if (auto* row = dynamic_cast<juststem::ui::StemRow*> (child))
+                for (auto* rc : row->getChildren())
+                    if (auto* d = dynamic_cast<juststem::ui::DragHandle*> (rc))
+                    {
+                        if (d->getTitle().startsWith ("Drag Vocals ")) vocalsHandle = d;
+                        if (d->getTitle().startsWith ("Drag Drums ")) drumsHandle = d;
+                    }
+        check (vocalsHandle != nullptr && vocalsHandle->getTooltip().contains ("transposed"),
+               "pitched stem drag handle says it is the transposed file (or being prepared) when transposed");
+        check (drumsHandle != nullptr && !drumsHandle->getTooltip().contains ("transposed") &&
+                   drumsHandle->getFile().existsAsFile(),
+               "drums drag handle stays plain, on the song's own file, when transposed");
+        // The transposed files are made in the background; the handle then drags them.
+        pumpUntil ([&] { return proc->transposedFiles().isReady(); }, 120000);
+        pumpMs (300);
+        check (vocalsHandle != nullptr && vocalsHandle->getFile().existsAsFile() &&
+                   vocalsHandle->getFile().getParentDirectory() == s->folder.getChildFile ("transposed (+2)") &&
+                   vocalsHandle->getFile().hasFileExtension ("wav") && vocalsHandle->getTooltip().contains ("+2"),
+               "pitched stem drag handle drags the transposed WAV once it is made");
     }
     const auto chart = juststem::ui::ChordView::chartText (*s, 2);
     check (chart.contains ("transposed +2") && chart.contains ("| "), "chord chart text for the clipboard");
@@ -828,6 +995,20 @@ int main (int argc, char** argv)
         check (ok && files == 8 && sameLength && lastProgress > 0.99,
                juce::String (files) + " transposed WAVs, same length as the originals, in " + juce::String (secs, 1) +
                    " s");
+        {
+            const auto& origDrums = s->stems.at (juststem::Stem::Drums);
+            const auto savedDrums = juststem::loadAudioFile (dir.getChildFile ("drums.wav"));
+            double dot = 0.0, normA = 0.0, normB = 0.0;
+            for (std::size_t i = 0; i < std::min (origDrums.size(), savedDrums.size()); ++i)
+            {
+                dot += (double) origDrums.left[i] * savedDrums.left[i];
+                normA += (double) origDrums.left[i] * origDrums.left[i];
+                normB += (double) savedDrums.left[i] * savedDrums.left[i];
+            }
+            const double corr = normA > 0 && normB > 0 ? dot / std::sqrt (normA * normB) : 1.0;
+            check (savedDrums.size() == origDrums.size() && corr > 0.9999,
+                   "transposed Save all keeps drums.wav unshifted (corr " + juce::String (corr, 6) + ")");
+        }
         {
             auto firstNote = [] (const juce::File& f)
             {

@@ -26,17 +26,19 @@ void PitchShifter::prepare (int channels, double rate, int maxBlock, bool splitC
 }
 
 void PitchShifter::setSemitones (float semitones) { impl->stretch.setTransposeSemitones (semitones); }
+void PitchShifter::setPreserveFormants (bool preserve) { impl->stretch.setFormantSemitones (0.0f, preserve); }
 void PitchShifter::reset() { impl->stretch.reset(); }
 
 void PitchShifter::process (const float* const* in, float* const* out, int n) { impl->stretch.process (in, n, out, n); }
 
 StereoAudio pitchShift (const StereoAudio& audio, float semitones, int rate,
-                        const std::function<bool (double)>& progress)
+                        const std::function<bool (double)>& progress, bool preserveFormants)
 {
     constexpr int block = 4096;
     PitchShifter shifter;
     shifter.prepare (2, rate, block);
     shifter.setSemitones (semitones);
+    shifter.setPreserveFormants (preserveFormants);
     const std::size_t n = audio.size(), delay = (size_t) shifter.latency();
 
     // Feed the song then `delay` samples of silence; drop the first `delay` output samples.

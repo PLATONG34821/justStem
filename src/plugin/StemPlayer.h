@@ -56,7 +56,8 @@ public:
     {
         return (double) std::clamp<juce::int64> (position.load() - readAhead.load(), 0, length.load()) / sampleRate;
     }
-    /** Pitch-shift the preview (semitones, 0 = off). The tempo doesn't change. */
+    /** Pitch-shift the pitched stems in the preview (semitones, 0 = off; drums stay unshifted).
+        The tempo doesn't change. */
     void setTranspose (int semitones) { transpose = semitones; }
     double durationSeconds() const { return (double) length.load() / sampleRate; }
 
@@ -81,8 +82,14 @@ public:
 
 private:
     float targetGain (int stem) const;
-    /** Audio thread: mixes and resamples `numSamples` (<= preparedBlock) into `out`. */
-    void fillResampled (int numSamples);
+    void resetInterps();
+    /** Audio thread: mixes and resamples `numSamples` (<= preparedBlock) into `out`. When `split` is true
+        the vocals go to `vocalsOut` (their own shifter, keeping formants) and the drums to `drumsOut`
+        (no shifter at all), and `out` holds the other stems. */
+    void fillResampled (int numSamples, bool split);
+    /** Audio thread: pushes `drumsOut` through the shifter-matched delay line, adding the delayed
+        drums onto `out` when `addToOut` is true. */
+    void pushDrumDelay (int numSamples, bool addToOut);
     /** Audio thread: renders `numSamples` (<= preparedBlock) at hostRate into `out`, including pitch shift. */
     void renderBlock (int numSamples);
     /** Audio thread: captures a ~4 ms fade-out from the current stream so stops and seeks don't click. */
@@ -103,17 +110,21 @@ private:
     std::atomic<juce::int64> position{ 0 }, length{ 0 };
     std::atomic<juce::int64> readAhead{ 0 }; // 44.1 kHz samples; the shifter's delay while it's on
     std::atomic<int> transpose{ 0 };
-    PitchShifter shifter;
+    PitchShifter shifter, vocalShifter; // the same preset, so the same latency; vocalShifter keeps formants
     int shiftedBy = 0; // audio thread: the transpose the shifter is set to
     bool wasActive = false, primed = false;
     std::array<std::atomic<float>, numStems> volume;
     std::array<std::atomic<bool>, numStems> mute, solo;
     std::array<float, numStems> currentGain{};
 
-    std::vector<float> mixL, mixR;   // 44.1 kHz scratch
+    std::vector<float> mixL, mixR;             // 44.1 kHz scratch
+    std::vector<float> drumsMixL, drumsMixR; // 44.1 kHz scratch for unshifted drums while transposed
+    std::vector<float> vocalsMixL, vocalsMixR; // 44.1 kHz scratch for the vocals while transposed
+    std::vector<float> drumDelayL, drumDelayR; // hostRate circular delay matching shifter.latency()
+    int drumDelayPos = 0;
     std::vector<float> fadeL, fadeR; // ~4 ms de-click tail at hostRate
     int fadePos = 0, fadeLen = 0;
-    juce::LagrangeInterpolator interpL, interpR;
-    juce::AudioBuffer<float> out, shifted;
+    juce::LagrangeInterpolator interpL, interpR, drumInterpL, drumInterpR, vocalInterpL, vocalInterpR;
+    juce::AudioBuffer<float> out, shifted, drumsOut, vocalsOut, vocalsShifted;
 };
 } // namespace juststem
