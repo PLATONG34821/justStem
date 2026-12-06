@@ -34,43 +34,66 @@ else()
     endif()
 endif()
 
-# ExternalProject uses the binary directory as its working directory before
-# running configure, so create the per-configuration directories up front.
-foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
-    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${config}")
-endforeach()
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${CMAKE_BUILD_TYPE}")
+# CI can reuse an FFmpeg built earlier (the same pinned archive and options): pass the folder holding its
+# include/ and lib/ (an earlier build's ffmpeg-install/<config>) and COPYING.GPLv3, and nothing is built.
+# Single-configuration generators only; release builds don't use it, so they build FFmpeg from source and
+# ship that source archive.
+set(JUSTSTEM_FFMPEG_PREBUILT "" CACHE PATH "A finished FFmpeg install to link instead of building one (CI)")
 
-set(ffmpeg_install "${CMAKE_BINARY_DIR}/ffmpeg-install/$<CONFIG>")
-set(ffmpeg_libraries "")
-foreach(component avformat avcodec swresample avutil)
-    list(APPEND ffmpeg_libraries "${ffmpeg_install}/lib/${ffmpeg_prefix}${component}${ffmpeg_suffix}")
-endforeach()
+if(JUSTSTEM_FFMPEG_PREBUILT AND EXISTS "${JUSTSTEM_FFMPEG_PREBUILT}/COPYING.GPLv3")
+    set(ffmpeg_install "${JUSTSTEM_FFMPEG_PREBUILT}")
+    set(ffmpeg_libraries "")
+    foreach(component avformat avcodec swresample avutil)
+        list(APPEND ffmpeg_libraries "${ffmpeg_install}/lib/${ffmpeg_prefix}${component}${ffmpeg_suffix}")
+    endforeach()
+    foreach(lib IN LISTS ffmpeg_libraries)
+        if(NOT EXISTS "${lib}")
+            message(FATAL_ERROR "JUSTSTEM_FFMPEG_PREBUILT is missing ${lib}")
+        endif()
+    endforeach()
+    set(JUSTSTEM_FFMPEG_LICENSE "${ffmpeg_install}/COPYING.GPLv3")
+    message(STATUS "Linking the prebuilt FFmpeg in ${ffmpeg_install}")
+else()
+    # ExternalProject uses the binary directory as its working directory before
+    # running configure, so create the per-configuration directories up front.
+    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${config}")
+    endforeach()
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${CMAKE_BUILD_TYPE}")
 
-ExternalProject_Add(juststem_ffmpeg_build
-    PREFIX "${CMAKE_BINARY_DIR}/ffmpeg"
-    DOWNLOAD_DIR "${JUSTSTEM_FFMPEG_DOWNLOAD_DIR}"
-    URL "https://ffmpeg.org/releases/${JUSTSTEM_FFMPEG_ARCHIVE}"
-    URL_HASH SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
-    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
-    BINARY_DIR "${CMAKE_BINARY_DIR}/ffmpeg-build/$<CONFIG>"
-    INSTALL_DIR "${ffmpeg_install}"
-    CONFIGURE_COMMAND ${ffmpeg_shell} "${ffmpeg_sh}" <SOURCE_DIR>/configure --prefix=<INSTALL_DIR>
-        --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3
-        --disable-autodetect --disable-everything --disable-programs --disable-doc --disable-network
-        --disable-avdevice --disable-avfilter --disable-swscale
-        --enable-demuxer=mov,mp3 --enable-decoder=aac,mp3float --enable-protocol=file
-        ${ffmpeg_platform}
-    BUILD_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r -j${ffmpeg_jobs}
-    INSTALL_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r install
-    INSTALL_BYPRODUCTS ${ffmpeg_libraries}
-    LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON LOG_OUTPUT_ON_FAILURE ON)
+    set(ffmpeg_install "${CMAKE_BINARY_DIR}/ffmpeg-install/$<CONFIG>")
+    set(ffmpeg_libraries "")
+    foreach(component avformat avcodec swresample avutil)
+        list(APPEND ffmpeg_libraries "${ffmpeg_install}/lib/${ffmpeg_prefix}${component}${ffmpeg_suffix}")
+    endforeach()
 
-ExternalProject_Get_Property(juststem_ffmpeg_build SOURCE_DIR)
-set(JUSTSTEM_FFMPEG_LICENSE "${SOURCE_DIR}/COPYING.GPLv3")
+    ExternalProject_Add(juststem_ffmpeg_build
+        PREFIX "${CMAKE_BINARY_DIR}/ffmpeg"
+        DOWNLOAD_DIR "${JUSTSTEM_FFMPEG_DOWNLOAD_DIR}"
+        URL "https://ffmpeg.org/releases/${JUSTSTEM_FFMPEG_ARCHIVE}"
+        URL_HASH SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        BINARY_DIR "${CMAKE_BINARY_DIR}/ffmpeg-build/$<CONFIG>"
+        INSTALL_DIR "${ffmpeg_install}"
+        CONFIGURE_COMMAND ${ffmpeg_shell} "${ffmpeg_sh}" <SOURCE_DIR>/configure --prefix=<INSTALL_DIR>
+            --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3
+            --disable-autodetect --disable-everything --disable-programs --disable-doc --disable-network
+            --disable-avdevice --disable-avfilter --disable-swscale
+            --enable-demuxer=mov,mp3 --enable-decoder=aac,mp3float --enable-protocol=file
+            ${ffmpeg_platform}
+        BUILD_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r -j${ffmpeg_jobs}
+        INSTALL_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r install
+        INSTALL_BYPRODUCTS ${ffmpeg_libraries}
+        LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON LOG_OUTPUT_ON_FAILURE ON)
+
+    ExternalProject_Get_Property(juststem_ffmpeg_build SOURCE_DIR)
+    set(JUSTSTEM_FFMPEG_LICENSE "${SOURCE_DIR}/COPYING.GPLv3")
+endif()
 
 add_library(juststem_ffmpeg INTERFACE)
-add_dependencies(juststem_ffmpeg juststem_ffmpeg_build)
+if(TARGET juststem_ffmpeg_build)
+    add_dependencies(juststem_ffmpeg juststem_ffmpeg_build)
+endif()
 target_include_directories(juststem_ffmpeg SYSTEM INTERFACE "${ffmpeg_install}/include")
 target_link_libraries(juststem_ffmpeg INTERFACE ${ffmpeg_libraries})
 if(MSVC)

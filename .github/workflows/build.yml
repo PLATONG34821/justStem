@@ -8,10 +8,20 @@
 # signed, notarized and stapled; without them they stay ad-hoc signed (users must allow them in Settings).
 name: build
 
+# Pull requests and pushes to main build and test on Linux only, the quick check. A v* tag builds every
+# platform and makes the release; so does a manual run (Actions > build > Run workflow), which on main also
+# warms the caches the next release reuses. models-* tags only publish the models.
 on:
   push:
+    branches: [main]
+    tags: ["v*", "models-*"]
   pull_request:
   workflow_dispatch:
+
+# A newer push to the same branch or pull request cancels the run still going. Tag runs are never cancelled.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -23,27 +33,30 @@ env:
   HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.MACOS_CERT_PASSWORD != '' && secrets.MACOS_SIGN_IDENTITY != '' && secrets.MACOS_INSTALLER_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
 
 jobs:
-  build:
+  plan:
     if: "!startsWith(github.ref, 'refs/tags/models-')"
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        shell: bash
+        env:
+          FULL: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+        run: |
+          all='[
+            {"os": "macos-15", "name": "macOS", "pluginval": "pluginval_macOS.zip", "pluginval_sha256": "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f", "pv": "pluginval.app/Contents/MacOS/pluginval"},
+            {"os": "windows-2022", "name": "Windows", "pluginval": "pluginval_Windows.zip", "pluginval_sha256": "c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab", "pv": "pluginval.exe"},
+            {"os": "ubuntu-24.04", "name": "Linux", "pluginval": "pluginval_Linux.zip", "pluginval_sha256": "c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352", "pv": "pluginval"}
+          ]'
+          if [ "$FULL" = true ]; then pick="$all"; else pick="$(jq -c '[.[] | select(.name == "Linux")]' <<<"$all")"; fi
+          echo "matrix={\"include\": $(jq -c . <<<"$pick")}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            name: macOS
-            pluginval: pluginval_macOS.zip
-            pluginval_sha256: 3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f
-            pv: pluginval.app/Contents/MacOS/pluginval # Apple Silicon
-          - os: windows-2022
-            name: Windows
-            pluginval: pluginval_Windows.zip
-            pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
-            pv: pluginval.exe
-          - os: ubuntu-24.04
-            name: Linux
-            pluginval: pluginval_Linux.zip
-            pluginval_sha256: c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352
-            pv: pluginval
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
@@ -58,11 +71,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev \
             libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
-            libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libcurl4-openssl-dev xvfb openbox
+            libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libcurl4-openssl-dev xvfb ccache openbox
 
-      - name: Ninja (macOS)
+      - name: Ninja and ccache (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja
+        run: brew install ninja ccache
 
       - name: MSVC environment (Windows)
         if: runner.os == 'Windows'
@@ -121,10 +134,59 @@ jobs:
         run: |
           bash scripts/fetch_model.sh midi
 
+      # Compiler cache for pull requests, main and manual runs (Linux and macOS; MSVC isn't cached). Release
+      # builds compile everything from scratch. A run starts from the newest cache of its branch, or main's.
+      - name: Compiler cache
+        id: ccache
+        if: env.RELEASE != 'true' && runner.os != 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
+      - name: Use ccache
+        if: steps.ccache.outcome == 'success'
+        shell: bash
+        run: |
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_MAXSIZE=500M"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+          } >> "$GITHUB_ENV"
+          echo "LAUNCHER=-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+
+      # FFmpeg is pinned (cmake/FFmpeg.cmake), so a finished build is reused instead of compiled in every run.
+      # Release builds still build it from source: they ship its source archive.
+      - name: FFmpeg cache
+        id: ffmpeg
+        if: env.RELEASE != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ffmpeg-prebuilt
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/FFmpeg.cmake') }}
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUSTSTEM_BUNDLE_MODELS=FAST
+        shell: bash
+        run: |
+          read -r -a launcher <<< "${LAUNCHER:-}" # the ccache options, when it's on
+          prebuilt=()
+          if [ "${{ steps.ffmpeg.outputs.cache-hit }}" = true ]; then
+            prebuilt=("-DJUSTSTEM_FFMPEG_PREBUILT=$(pwd -W 2>/dev/null || pwd)/ffmpeg-prebuilt")
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUSTSTEM_BUNDLE_MODELS=FAST "${launcher[@]}" "${prebuilt[@]}"
       - name: Build
         run: cmake --build build
+      - name: Compiler cache statistics
+        if: steps.ccache.outcome == 'success'
+        run: ccache --show-stats
+      - name: Keep this FFmpeg build for the cache
+        if: env.RELEASE != 'true' && steps.ffmpeg.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p ffmpeg-prebuilt
+          cp -R build/ffmpeg-install/Release/. ffmpeg-prebuilt/
+          cp build/ffmpeg/src/juststem_ffmpeg_build/COPYING.GPLv3 ffmpeg-prebuilt/
 
       # A fresh Windows has no Visual C++ runtime: justStem must link it in, and ship it for ONNX Runtime.
       - name: Check the Visual C++ runtime (Windows)
@@ -146,6 +208,16 @@ jobs:
             done
           done
           echo "justStem links the runtime in; ONNX Runtime has its runtime DLLs beside it"
+
+      # Core ML compiles each model the first time it runs (minutes in the UI test); the compiled model is
+      # keyed by the model's contents, so one from an earlier run is reused.
+      - name: Core ML cache (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: build/test-data/support/coreml-cache
+          key: coreml-${{ runner.arch }}-${{ hashFiles('scripts/prepare_demucs_onnx.py', 'scripts/fetch_model.sh', 'scripts/requirements.txt', 'scripts/prepare_transkun_coreml.py') }}
+          restore-keys: coreml-${{ runner.arch }}-
 
       - name: Test analysis (resampler, loudness, key, tempo, chords, pitch shift)
         run: build/juststem_cli_artefacts/Release/juststem_cli analyze-selftest
