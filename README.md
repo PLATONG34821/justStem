@@ -35,7 +35,7 @@ alongside [justComp](https://github.com/PLATONG34821/justComp) and
 
 ## Install
 
-Download the latest release (`0.0.9`) from
+Download the latest release (`0.1.0`) from
 [Releases](https://github.com/PLATONG34821/justStem/releases) (VST3, AU on macOS, and Standalone),
 install it, and rescan plug-ins in your DAW.
 

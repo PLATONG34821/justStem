@@ -15,7 +15,7 @@ set(JUSTSTEM_LANGUAGES C CXX)
 if(CMAKE_HOST_APPLE)
     list(APPEND JUSTSTEM_LANGUAGES OBJC OBJCXX)
 endif()
-project(justStem VERSION 0.0.9 LANGUAGES ${JUSTSTEM_LANGUAGES})
+project(justStem VERSION 0.1.0 LANGUAGES ${JUSTSTEM_LANGUAGES})
 
 include(cmake/SuiteSetup.cmake)
 include(cmake/SuiteTargets.cmake)
