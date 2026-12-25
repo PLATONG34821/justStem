@@ -1,4 +1,5 @@
 #include "ChordView.h"
+#include "../Text.h"
 
 namespace juststem::ui
 {
@@ -86,12 +87,12 @@ juce::String ChordView::name (int segment) const
 juce::String ChordView::chartText (const SongResult& s, int transpose)
 {
     const auto& a = s.analysis;
-    auto text = s.title + "\n" + "Key: " + juce::String (a.key.transposed (transpose).name()) +
-                (transpose != 0 ? " (transposed " + juce::String (transpose > 0 ? "+" : "") + juce::String (transpose) +
-                                      " from " + juce::String (a.key.name()) + ")"
-                                : juce::String()) +
-                (a.tempo.bpm > 0 ? "\nTempo: " + juce::String (juce::roundToInt (a.tempo.bpm)) + " BPM\n\n"
-                                 : juce::String ("\n\n"));
+    auto text =
+        s.title + "\n" + "Key: " + juce::String (a.key.transposed (transpose).name()) +
+        (transpose != 0 ? " (transposed " + text::withSign (transpose) + " from " + juce::String (a.key.name()) + ")"
+                        : juce::String()) +
+        (a.tempo.bpm > 0 ? "\nTempo: " + juce::String (juce::roundToInt (a.tempo.bpm)) + " BPM\n\n"
+                         : juce::String ("\n\n"));
     return text + juce::String (chordChart (a.chords, s.durationSeconds, a.key, transpose));
 }
 
@@ -200,60 +201,62 @@ void ChordView::paint (juce::Graphics& g)
     }
 
     // Grid of bars.
-    g.saveState();
-    g.reduceClipRegion (grid);
-    const int lastRow = std::min (rowCount(), firstRow + visibleRows()); // whole rows only
-    for (int row = firstRow; row < lastRow; ++row)
     {
-        const auto first = barBounds (row * barsPerRow);
-        if (!g.clipRegionIntersects (first.withX (grid.getX()).withRight (grid.getRight())))
-            continue; // only what's repainted
-        g.setColour (Palette::faint);
-        g.setFont (font (Weight::Regular, 11.0f));
-        g.drawText (juce::String (row * barsPerRow + 1), first.withX (grid.getX()).withWidth (numberW - 8),
-                    juce::Justification::centredLeft, false);
-
-        for (int b = row * barsPerRow; b < std::min ((int) bars.size(), (row + 1) * barsPerRow); ++b)
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (grid);
+        const int lastRow = std::min (rowCount(), firstRow + visibleRows()); // whole rows only
+        for (int row = firstRow; row < lastRow; ++row)
         {
-            const auto cell = barBounds (b);
-            if (!g.clipRegionIntersects (cell)) continue;
-            const auto& bar = bars[(size_t) b];
-            const bool current = b == currentBar;
-            if (current)
-            {
-                // Just a progress line under the current bar (the playing chord is also coloured).
-                const double f = juce::jlimit (0.0, 1.0, (position - bar.start) / std::max (0.01, bar.end - bar.start));
-                g.setColour (Palette::accentTo.withAlpha (0.8f));
-                g.fillRect (juce::Rectangle<float> ((float) cell.getX() + 2.0f, (float) cell.getBottom() - 5.0f,
-                                                    (float) ((cell.getWidth() - 4) * f), 2.0f));
-            }
-            // A short, faint bar-line tick, so it doesn't read like a letter next to the chords.
-            g.setColour (Palette::hairline.withAlpha (0.18f));
-            g.fillRect (cell.getX(), cell.getCentreY() - 5, 1, 10);
+            const auto first = barBounds (row * barsPerRow);
+            if (!g.clipRegionIntersects (first.withX (grid.getX()).withRight (grid.getRight())))
+                continue; // only what's repainted
+            g.setColour (Palette::faint);
+            g.setFont (font (Weight::Regular, 11.0f));
+            g.drawText (juce::String (row * barsPerRow + 1), first.withX (grid.getX()).withWidth (numberW - 8),
+                        juce::Justification::centredLeft, false);
 
-            // Chord names where they start in the bar (a held chord is repeated at the bar line).
-            const int inner = cell.getWidth() - 12;
-            int nextFreeX = cell.getX();
-            for (int s : bar.segments)
+            for (int b = row * barsPerRow; b < std::min ((int) bars.size(), (row + 1) * barsPerRow); ++b)
             {
-                const auto& seg = chords.segments[(size_t) s];
-                const double inBar = std::min (seg.end, bar.end) - std::max (seg.start, bar.start);
-                if (bar.segments.size() > 1 && inBar < 0.2 * (bar.end - bar.start)) continue; // slivers
-                const double f = juce::jlimit (
-                    0.0, 1.0, (std::max (seg.start, bar.start) - bar.start) / std::max (0.01, bar.end - bar.start));
-                const int x = std::max (nextFreeX, cell.getX() + 10 + (int) (inner * f));
-                const auto label = name (s);
-                const bool playing = current && s == currentSegment;
-                g.setColour (seg.chord.isNone() ? Palette::faint : playing ? Palette::accentTo : Palette::text);
-                g.setFont (font (playing ? Weight::SemiBold : Weight::Regular, 15.0f));
-                const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), label) + 10;
-                g.drawText (label, x, cell.getY(), std::min (w, cell.getRight() - x), cell.getHeight(),
-                            juce::Justification::centredLeft, true);
-                nextFreeX = x + w;
+                const auto cell = barBounds (b);
+                if (!g.clipRegionIntersects (cell)) continue;
+                const auto& bar = bars[(size_t) b];
+                const bool current = b == currentBar;
+                if (current)
+                {
+                    // Just a progress line under the current bar (the playing chord is also coloured).
+                    const double f =
+                        juce::jlimit (0.0, 1.0, (position - bar.start) / std::max (0.01, bar.end - bar.start));
+                    g.setColour (Palette::accentTo.withAlpha (0.8f));
+                    g.fillRect (juce::Rectangle<float> ((float) cell.getX() + 2.0f, (float) cell.getBottom() - 5.0f,
+                                                        (float) ((cell.getWidth() - 4) * f), 2.0f));
+                }
+                // A short, faint bar-line tick, so it doesn't read like a letter next to the chords.
+                g.setColour (Palette::hairline.withAlpha (0.18f));
+                g.fillRect (cell.getX(), cell.getCentreY() - 5, 1, 10);
+
+                // Chord names where they start in the bar (a held chord is repeated at the bar line).
+                const int inner = cell.getWidth() - 12;
+                int nextFreeX = cell.getX();
+                for (int s : bar.segments)
+                {
+                    const auto& seg = chords.segments[(size_t) s];
+                    const double inBar = std::min (seg.end, bar.end) - std::max (seg.start, bar.start);
+                    if (bar.segments.size() > 1 && inBar < 0.2 * (bar.end - bar.start)) continue; // slivers
+                    const double f = juce::jlimit (
+                        0.0, 1.0, (std::max (seg.start, bar.start) - bar.start) / std::max (0.01, bar.end - bar.start));
+                    const int x = std::max (nextFreeX, cell.getX() + 10 + (int) (inner * f));
+                    const auto label = name (s);
+                    const bool playing = current && s == currentSegment;
+                    g.setColour (seg.chord.isNone() ? Palette::faint : playing ? Palette::accentTo : Palette::text);
+                    g.setFont (font (playing ? Weight::SemiBold : Weight::Regular, 15.0f));
+                    const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), label) + 10;
+                    g.drawText (label, x, cell.getY(), std::min (w, cell.getRight() - x), cell.getHeight(),
+                                juce::Justification::centredLeft, true);
+                    nextFreeX = x + w;
+                }
             }
         }
     }
-    g.restoreState();
 
     if (rowCount() > visibleRows()) // scroll position
     {

@@ -1,14 +1,15 @@
 #pragma once
 
 #include "../io/UpdateCheck.h"
+#include "MessageBridge.h"
 #include "SongJob.h"
 #include "StemPlayer.h"
+#include "TransposedFiles.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
 #include <memory>
-#include <mutex>
 
 namespace juststem::ui
 {
@@ -55,6 +56,8 @@ public:
     }
     juststem::SongResultPtr getSong() const { return song; }
     juststem::StemPlayer& player() { return stemPlayer; }
+    /** The pitch-shifted files for drag and drop while the song is transposed (the editor asks for them). */
+    juststem::TransposedFiles& transposedFiles() { return transposedCache; }
     void exportStems (const juce::File& dest, juce::Component* editor = nullptr);
     bool isExporting() const { return stemExport != nullptr; }
     /** HQ mode splits with BS-RoFormer instead of HT-Demucs (saved with the DAW project). */
@@ -77,7 +80,7 @@ public:
     int getTranspose() const { return transpose; }
     void setTranspose (int semitones)
     {
-        const int clamped = juce::jlimit (-11, 11, semitones);
+        const int clamped = clampTranspose (semitones);
         if (transpose.exchange (clamped) != clamped)
         {
             stemPlayer.setTranspose (clamped);
@@ -123,6 +126,8 @@ public:
     juststem::UpdateCheck& updates() { return *updateCheck; }
 
 private:
+    justStemProcessor (juce::File fastModel, juce::File hqModel, juce::File midiModel, bool allowModelDownload);
+    static int clampTranspose (int semitones) { return juce::jlimit (-11, 11, semitones); } // to any other key
     void startJob (juststem::SongJob::Kind, const juce::String& source, bool fromRestore = false);
     /** Loads the song saved with a restored project, once any running job has ended. */
     void reloadRestored (const juce::File& folder);
@@ -134,6 +139,7 @@ private:
     juststem::StemPlayer stemPlayer;
     std::unique_ptr<juststem::SongJob> job;
     std::unique_ptr<juststem::ui::StemExport> stemExport;
+    juststem::TransposedFiles transposedCache{ [this] { sendChangeMessage(); } };
     juststem::SongResultPtr song; // set on the message thread, under songLock
     juce::File pendingFolder;     // target song folder while a restore/reload is in flight, under songLock
     // Hosts may save or restore the state on any thread, which reads `song` while a job replaces it.
@@ -146,12 +152,7 @@ private:
     std::atomic<bool> midi{ false };
     std::atomic<int> restoringState{ 0 };
     juce::SharedResourcePointer<juststem::UpdateCheck> updateCheck;
-    struct CallbackGuard
-    {
-        std::mutex mutex;
-        bool alive = true;
-    };
-    std::shared_ptr<CallbackGuard> callbackGuard = std::make_shared<CallbackGuard>();
+    juststem::MessageBridge messageBridge;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (justStemProcessor)
 };

@@ -1,11 +1,16 @@
-#include "Loudness.h"
 #include "Analysis.h"
 #include "Dsp.h"
 #include "Pitch.h"
 
+#include <ebur128.h>
+#include <signalsmith-linear/fft.h>
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <complex>
 #include <future>
+#include <memory>
 #include <numbers>
 
 namespace juststem
@@ -172,19 +177,41 @@ KeyResult detectKey (const std::vector<float>& x, int sr)
 // ------------------------------------------------------------------------------------ tempo
 namespace
 {
-/** detectTempo from the audio's onset envelope (dsp::onsetEnvelope). */
-TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
+std::vector<double> directAutocorrelation (const std::vector<float>& env, std::size_t maxLag)
 {
-    const double frameRate = (double) sr / dsp::onsetHop;
-    if (env.size() < 64) return {}; // too short to measure
+    std::vector<double> ac (maxLag + 1, 0.0);
+    for (std::size_t lag = 0; lag <= maxLag; ++lag)
+        for (std::size_t i = lag; i < env.size(); ++i)
+            ac[lag] += static_cast<double> (env[i]) * env[i - lag];
+    return ac;
+}
 
-    // Autocorrelation over ~8 s of lags, so the comb below can compare up to 16 beats.
-    const int maxLag = std::min ((int) env.size() - 1, (int) (frameRate * 8.0) + 2);
-    std::vector<double> ac ((size_t) maxLag + 1, 0.0);
-    for (int lag = 0; lag <= maxLag; ++lag)
-        for (std::size_t i = (size_t) lag; i < env.size(); ++i)
-            ac[(size_t) lag] += (double) env[i] * env[i - (size_t) lag];
-    if (ac[0] <= 0) return {};
+std::vector<double> fftAutocorrelation (const std::vector<float>& env, std::size_t maxLag)
+{
+    // Enough zero padding to keep the circular FFT result linear through the last lag we read.
+    const auto size = std::bit_ceil (env.size() + maxLag);
+    std::vector<double> ac (size, 0.0);
+    std::copy (env.begin(), env.end(), ac.begin());
+    std::vector<std::complex<double>> spectrum (size / 2);
+    signalsmith::linear::Pow2RealFFT<double> fft (size);
+    fft.fft (ac.data(), spectrum.data());
+
+    // Signalsmith packs DC and Nyquist into the two components of bin zero.
+    const double dc = spectrum.front().real(), nyquist = spectrum.front().imag();
+    spectrum.front() = { dc * dc, nyquist * nyquist };
+    for (std::size_t bin = 1; bin < spectrum.size(); ++bin)
+        spectrum[bin] = { std::norm (spectrum[bin]), 0.0 };
+    fft.ifft (spectrum.data(), ac.data());
+    ac.resize (maxLag + 1);
+    for (auto& value : ac)
+        value /= static_cast<double> (size);
+    return ac;
+}
+
+TempoResult tempoFromCorrelation (const std::vector<double>& ac, double frameRate, double tieTolerance)
+{
+    if (!(ac.front() > 0.0)) return {};
+    const int maxLag = static_cast<int> (ac.size()) - 1;
 
     auto acAt = [&] (double lag)
     {
@@ -208,26 +235,55 @@ TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
         return s;
     };
 
-    double bestBpm = 120, bestScore = -1;
-    for (double bpm = 60; bpm <= 200; bpm += 0.5)
-        if (const double s = score (bpm, true, 4); s > bestScore)
-        {
-            bestScore = s;
-            bestBpm = bpm;
-        }
-    // Refine to 0.01 BPM around the coarse peak (no prior: only the period matters now).
-    double fine = bestBpm, fineScore = -1;
-    for (double bpm = bestBpm - 1; bpm <= bestBpm + 1; bpm += 0.01)
+    struct Peak
     {
-        const double s = score (bpm, false, 16);
-        if (s > fineScore)
+        double bpm, margin;
+    };
+    auto findPeak = [&] (double start, double end, double step, double fallback, bool prior, int beats)
+    {
+        double bpm = fallback, best = -1.0, runnerUp = -1.0;
+        for (double candidate = start; candidate <= end; candidate += step)
         {
-            fineScore = s;
-            fine = bpm;
+            const double value = score (candidate, prior, beats);
+            if (value > best)
+            {
+                runnerUp = best;
+                best = value;
+                bpm = candidate;
+            }
+            else
+            {
+                runnerUp = std::max (runnerUp, value);
+            }
         }
+        return Peak{ bpm, best - runnerUp };
+    };
+
+    const auto coarse = findPeak (60.0, 200.0, 0.5, 120.0, true, 4);
+    if (coarse.margin <= tieTolerance) return {};
+    const auto fine = findPeak (coarse.bpm - 1, coarse.bpm + 1, 0.01, coarse.bpm, false, 16);
+    return fine.margin > tieTolerance ? TempoResult{ static_cast<float> (fine.bpm) } : TempoResult{};
+}
+
+/** Detect tempo from the audio's onset envelope. */
+TempoResult tempoFromOnsets (const std::vector<float>& env, int sr)
+{
+    if (env.size() < 64 || sr <= 0) return {};
+    const double frameRate = static_cast<double> (sr) / dsp::onsetHop;
+    // Eight seconds of lags lets the comb compare up to 16 beats.
+    const auto maxLag = std::min (env.size() - 1, static_cast<std::size_t> (frameRate * 8.0) + 2);
+
+    // Planning the FFT costs more than a direct sum for short envelopes or a small lag range.
+    if (env.size() >= 512 && maxLag >= 128)
+    {
+        const auto ac = fftAutocorrelation (env, maxLag);
+        if (!(ac.front() > 0.0)) return {};
+        const auto tempo = tempoFromCorrelation (ac, frameRate, ac.front() * 1.0e-11);
+        if (tempo.bpm > 0.0f) return tempo;
+        // Score differences within FFT roundoff shouldn't change which tempo wins a tie.
     }
 
-    return { (float) fine };
+    return tempoFromCorrelation (directAutocorrelation (env, maxLag), frameRate, -1.0);
 }
 } // namespace
 
@@ -237,73 +293,64 @@ TempoResult detectTempo (const std::vector<float>& x, int sr)
 }
 
 // ------------------------------------------------------------------------------------ loudness
-
-
 LoudnessResult measureLoudness (const std::vector<float>& left, const std::vector<float>& right, int sr)
 {
-    LoudnessResult r;
-    const auto coef = kWeightingCoefficients (sr);
-    const std::size_t n = left.size();
-
-    // Gating blocks are 400 ms with 75% overlap, i.e. four 100 ms steps, so only the K-weighted
-    // power of each step is kept (not a copy of the whole song).
-    const std::size_t step = (std::size_t) std::max (1, sr / 10), block = 4 * step;
-    std::vector<double> stepPower (n / step, 0.0); // whole steps only
-    float peak = 0;
-    for (int ch = 0; ch < 2; ++ch)
+    LoudnessResult result;
+    constexpr std::size_t channels = 2;
+    const auto frames = std::min (left.size(), right.size());
+    if (sr <= 0 || frames == 0)
     {
-        const auto& x = ch == 0 ? left : right;
-        double s1[2]{}, s2[2]{};
-        std::size_t i = 0;
-        for (std::size_t k = 0; i < n; ++k)
-        {
-            double power = 0;
-            for (const std::size_t end = std::min (n, i + step); i < end; ++i)
-            {
-                peak = std::max (peak, std::fabs (x[i]));
-                double v = x[i];
-                for (int st = 0; st < 2; ++st) // transposed direct form II
-                {
-                    const auto& c = coef[(size_t) st];
-                    const double y = c[0] * v + s1[st];
-                    s1[st] = c[1] * v - c[3] * y + s2[st];
-                    s2[st] = c[2] * v - c[4] * y;
-                    v = y;
-                }
-                power += v * v;
-            }
-            if (k < stepPower.size()) stepPower[k] += power;
-        }
+        if (frames == 0) result.samplePeakDb = -200;
+        return result;
     }
-    r.samplePeakDb = (float) (20.0 * std::log10 (std::max (peak, 1e-10f)));
 
-    if (n < block) return r;
-    std::vector<double> z;
-    for (std::size_t j = 0; j + 4 <= stepPower.size(); ++j)
-        z.push_back ((stepPower[j] + stepPower[j + 1] + stepPower[j + 2] + stepPower[j + 3]) / (double) block);
+    const auto destroy = [] (ebur128_state* state) { ebur128_destroy (&state); };
+    const std::unique_ptr<ebur128_state, decltype (destroy)> meter (
+        ebur128_init (channels, static_cast<unsigned long> (sr),
+                      EBUR128_MODE_I | EBUR128_MODE_LRA | EBUR128_MODE_TRUE_PEAK));
+    if (!meter) return result;
 
-    auto lufs = [] (double power) { return -0.691 + 10.0 * std::log10 (std::max (power, 1e-20)); };
-    double sumAbs = 0;
-    int nAbs = 0;
-    for (double v : z)
-        if (lufs (v) > -70.0)
+    // The audio is planar. Reuse a small interleaved buffer for the entire song.
+    constexpr std::size_t block = 2048;
+    std::array<float, channels * block> buffer;
+    for (std::size_t pos = 0; pos < frames;)
+    {
+        const auto count = std::min (block, frames - pos);
+        for (std::size_t i = 0; i < count; ++i)
         {
-            sumAbs += v;
-            ++nAbs;
+            buffer[2 * i] = std::isfinite (left[pos + i]) ? left[pos + i] : 0.0f;
+            buffer[2 * i + 1] = std::isfinite (right[pos + i]) ? right[pos + i] : 0.0f;
         }
-    if (nAbs == 0) return r;
-    const double relGate = lufs (sumAbs / nAbs) - 10.0;
-    double sum = 0;
-    int cnt = 0;
-    for (double v : z)
-        if (lufs (v) > -70.0 && lufs (v) > relGate)
-        {
-            sum += v;
-            ++cnt;
-        }
-    r.integratedLufs = (float) lufs (sum / std::max (cnt, 1));
-    return r;
+        if (ebur128_add_frames_float (meter.get(), buffer.data(), count) != EBUR128_SUCCESS) return result;
+        pos += count;
+    }
+
+    double lufs = 0.0;
+    if (ebur128_loudness_global (meter.get(), &lufs) == EBUR128_SUCCESS && std::isfinite (lufs))
+    {
+        result.integratedLufs = static_cast<float> (lufs);
+        const auto lraWindow = ((static_cast<std::size_t> (sr) + 5) / 10) * 30;
+        double range = 0.0;
+        if (frames >= lraWindow && ebur128_loudness_range (meter.get(), &range) == EBUR128_SUCCESS &&
+            std::isfinite (range))
+            result.loudnessRangeLu = static_cast<float> (range);
+    }
+
+    const auto peakDb = [] (double peak) { return static_cast<float> (20.0 * std::log10 (std::max (peak, 1e-10))); };
+    double peakL = 0.0, peakR = 0.0;
+    if (ebur128_sample_peak (meter.get(), 0, &peakL) == EBUR128_SUCCESS &&
+        ebur128_sample_peak (meter.get(), 1, &peakR) == EBUR128_SUCCESS)
+        result.samplePeakDb = peakDb (std::max (peakL, peakR));
+
+    // Flush the true peak interpolator after reading loudness so padding cannot change its gates.
+    constexpr std::array<float, channels * 32> tail{};
+    if (ebur128_add_frames_float (meter.get(), tail.data(), tail.size() / channels) == EBUR128_SUCCESS &&
+        ebur128_true_peak (meter.get(), 0, &peakL) == EBUR128_SUCCESS &&
+        ebur128_true_peak (meter.get(), 1, &peakR) == EBUR128_SUCCESS)
+        result.truePeakDb = peakDb (std::max (peakL, peakR));
+    return result;
 }
+
 // ------------------------------------------------------------------------------------ whole song
 namespace
 {
@@ -375,35 +422,35 @@ ChordResult songChords (const SongParts& parts, const ChordPeaks& peaks, const s
     const double length = (double) parts.drums.size() / sampleRate;
     return detectChordsOnBeats (peaks, length, trackBeats (onsets, length, sampleRate, bpm), sampleRate, bpm, key);
 }
-} // namespace
 
-SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness)
+/** All but the loudness. The key comes from everything except the drums; tempo and beats from the drums (from
+    the other instruments when there are none); the chords from the chord instruments and the bass.
+    The slow steps don't depend on each other, so they run at the same time (the results are the same as one
+    after another). */
+SongAnalysis analyzeParts (const SongParts& parts)
 {
-    const SongParts parts ({}, stems);
     auto onsets = std::async (std::launch::async, [&] { return rhythmOnsets (parts); });
     auto key = std::async (std::launch::async, [&] { return detectKey (parts.nonDrums, sampleRate); });
     const auto peaks = chordPeaks (parts.harmonic, parts.bass, sampleRate);
     const auto rhythm = onsets.get();
-    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), loudness, {} };
+    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), {}, {} };
     a.chords = songChords (parts, peaks, rhythm, a.tempo.bpm, a.key);
+    return a;
+}
+} // namespace
+
+SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness)
+{
+    auto a = analyzeParts ({ {}, stems });
+    a.loudness = loudness;
     return a;
 }
 
 SongAnalysis analyzeSong (const StereoAudio& mix, const StemMap& stems)
 {
-    // Key from everything except drums; tempo and beats from the drums (from the other instruments
-    // when there are none); loudness from the original mix; chords from the chord instruments and
-    // the bass. Without stems, all of them use the mix.
-    // The slow steps don't depend on each other, so they run at the same time (the results are the
-    // same as one after another).
-    const SongParts parts (mix, stems);
-    auto onsets = std::async (std::launch::async, [&] { return rhythmOnsets (parts); });
-    auto key = std::async (std::launch::async, [&] { return detectKey (parts.nonDrums, sampleRate); });
     auto loudness = std::async (std::launch::async, [&] { return measureLoudness (mix.left, mix.right, sampleRate); });
-    const auto peaks = chordPeaks (parts.harmonic, parts.bass, sampleRate);
-    const auto rhythm = onsets.get();
-    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), loudness.get(), {} };
-    a.chords = songChords (parts, peaks, rhythm, a.tempo.bpm, a.key);
+    auto a = analyzeParts ({ mix, stems });
+    a.loudness = loudness.get();
     return a;
 }
 

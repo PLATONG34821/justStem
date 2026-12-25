@@ -20,8 +20,8 @@ alongside [justComp](https://github.com/PLATONG34821/justComp) and
 - **Bar-by-bar chords:** Displays chords bar by bar with a copyable chart; click any bar to jump there.
 - **MIDI transcription:** Turn on **MIDI** to generate note files (with velocity, plus sustain and
   soft pedals on piano) for Vocals, Bass, Guitar, Piano, and Other at the song's tempo.
-- **Transpose (±11 semitones):** Shifts chords and live stem preview in real time; **Save all**
-  exports pitch-shifted stems and MIDI.
+- **Transpose (±11 semitones):** Shifts chords and live stem preview in real time (vocals keep their
+  timbre, drums stay unshifted); **Save all** and drag-and-drop give pitch-shifted stems and MIDI.
 - **Stem preview & DAW sync:** Mute, solo, and adjust volume per stem, with **Follow DAW** to lock
   playback to your DAW's transport.
 - **Fast & HQ modes:** Built-in HT-Demucs fast model works offline out of the box; **HQ** mode
@@ -35,7 +35,7 @@ alongside [justComp](https://github.com/PLATONG34821/justComp) and
 
 ## Install
 
-Download the latest release (`0.0.9`) from
+Download the latest release (`0.1.0`) from
 [Releases](https://github.com/PLATONG34821/justStem/releases) (VST3, AU on macOS, and Standalone),
 install it, and rescan plug-ins in your DAW.
 
@@ -73,7 +73,7 @@ version tag; nothing about you or your songs is sent). Set `JUSTSTEM_NO_UPDATE_C
 
 | Platform | Formats | Tested / CI |
 |---|---|---|
-| **macOS** (macOS 12+, Apple Silicon) | VST3, AU, Standalone (Core ML GPU) | Builds, unit/UI/host tests, `pluginval` (strictness 10), and `auval` on macOS 15 (CI) |
+| **macOS** (macOS 14+, Apple Silicon) | VST3, AU, Standalone (Core ML GPU) | Builds, unit/UI/host tests, `pluginval` (strictness 10), and `auval` on macOS 15 (CI) |
 | **Windows** (Windows 10 1903+, x64) | VST3, Standalone (DirectML GPU or CPU) | Builds, unit/UI/host tests, and `pluginval` (strictness 10) on Windows Server 2022 (CI) |
 | **Linux** (x64, glibc) | VST3, Standalone (CPU) | Builds, unit/UI/host tests, and `pluginval` (strictness 10) on Ubuntu 24.04 (CI) |
 
@@ -99,8 +99,11 @@ Intel Macs are not supported. Tried justStem in another DAW or OS? Share how it 
   (~35 s for standard, ~2.5 min for HQ) and caches it so later loads are fast.
 - **HQ & MIDI downloads:** Both download on demand with pinned SHA-256 checks. If you are offline
   when **MIDI** is turned on, the stems still split without MIDI.
-- **Drag-to-DAW vs. Save all:** Drag handles always export the original-key FLAC stem or MIDI file;
-  use **Save all** when **Transpose** is active to export pitch-shifted WAVs and shifted MIDI.
+- **Drag-to-DAW follows Transpose:** With **Transpose** on, the drag handles hand your DAW
+  pitch-shifted WAVs and shifted MIDI (made in the background; the handles wait with a "preparing"
+  tooltip until they're ready). Drums keep their pitch. The files you drag stay in the song's folder, in
+  `transposed (+2)` for example, as your project plays them from there. **Save all** exports the same
+  files to a folder.
 - **YouTube helpers:** Pasting a YouTube link automatically downloads `yt-dlp` and `Deno` on first
   use and verifies their SHA-256 checksums before fetching audio.
 

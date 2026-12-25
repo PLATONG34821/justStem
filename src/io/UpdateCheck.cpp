@@ -3,6 +3,10 @@
 
 #include "SupportPaths.h"
 
+#include <semver.hpp>
+
+#include <optional>
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -70,44 +74,15 @@ juce::File dismissedFile() { return paths::supportRoot().getChildFile ("update-d
 
 juce::String stripV (const juce::String& tag) { return tag.trim().trimCharactersAtStart ("vV"); }
 
-bool isAsciiDigits (const juce::String& s, int maxLen)
+std::optional<semver::version<>> parseSemver (const juce::String& raw)
 {
-    return s.isNotEmpty() && s.length() <= maxLen && s.containsOnly ("0123456789");
-}
-
-bool parseSemver (const juce::String& raw, int& major, int& minor, int& patch, juce::String& prerelease)
-{
-    const auto trimmed = stripV (raw);
-    if (trimmed.isEmpty() || trimmed.length() > 64) return false;
-    for (int i = 0; i < trimmed.length(); ++i)
-    {
-        const auto ch = trimmed[i];
-        if (ch <= 0x20 || ch >= 0x7f) return false;
-    }
-
-    const int dash = trimmed.indexOfChar ('-');
-    const auto core = dash >= 0 ? trimmed.substring (0, dash) : trimmed;
-    if (dash >= 0)
-    {
-        prerelease = trimmed.substring (dash + 1);
-        if (prerelease.isEmpty() || prerelease.length() > 32 ||
-            !prerelease.containsOnly ("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-"))
-            return false;
-    }
-    else
-    {
-        prerelease.clear();
-    }
-
-    juce::StringArray parts;
-    parts.addTokens (core, ".", {});
-    if (parts.size() != 3) return false;
-    if (!isAsciiDigits (parts[0], 5) || !isAsciiDigits (parts[1], 5) || !isAsciiDigits (parts[2], 5)) return false;
-
-    major = parts[0].getIntValue();
-    minor = parts[1].getIntValue();
-    patch = parts[2].getIntValue();
-    return true;
+    const auto tag = stripV (raw);
+    if (tag.length() > 64) return std::nullopt;
+    auto version = semver::try_parse (tag.toRawUTF8());
+    if (!version || version->major() > 99999 || version->minor() > 99999 || version->patch() > 99999 ||
+        version->prerelease_tag().size() > 32 || version->has_build_metadata())
+        return std::nullopt;
+    return version;
 }
 
 juce::var readBoundedCacheJson (const juce::File& file)
@@ -139,15 +114,11 @@ juce::String UpdateCheck::State::fetchLatestTag (State& s)
         if (s.stop.load()) return {};
         s.activeStream = &stream;
     }
-    struct StreamReset
-    {
-        State& st;
-        ~StreamReset()
-        {
-            const juce::ScopedLock sl (st.lock);
-            st.activeStream = nullptr;
-        }
-    } streamReset{ s };
+    const juce::ScopeGuard streamReset{ [&s]
+                                         {
+                                             const juce::ScopedLock sl (s.lock);
+                                             s.activeStream = nullptr;
+                                         } };
 
     if (!stream.connect (nullptr) || stream.getStatusCode() != 200 || s.stop.load()) return {};
 
@@ -165,9 +136,7 @@ juce::String UpdateCheck::State::fetchLatestTag (State& s)
     }
     if (s.stop.load()) return {};
     const auto rawTag = juce::JSON::parse (body.toUTF8())["tag_name"].toString();
-    int maj = 0, min = 0, pat = 0;
-    juce::String pre;
-    return parseSemver (rawTag, maj, min, pat, pre) ? stripV (rawTag) : juce::String();
+    return parseSemver (rawTag) ? stripV (rawTag) : juce::String();
 }
 
 void UpdateCheck::runCheck (State& s)
@@ -183,9 +152,7 @@ void UpdateCheck::runCheck (State& s)
 
         if (tag.isNotEmpty())
         {
-            int maj = 0, min = 0, pat = 0;
-            juce::String pre;
-            if (!parseSemver (tag, maj, min, pat, pre))
+            if (!parseSemver (tag))
             {
                 tag.clear();
                 checked = 0;
@@ -310,15 +277,12 @@ bool UpdateCheck::wasDismissed (const juce::String& version)
 
 bool UpdateCheck::isNewer (const juce::String& latest, const juce::String& current)
 {
-    int lMaj = 0, lMin = 0, lPat = 0;
-    int cMaj = 0, cMin = 0, cPat = 0;
-    juce::String lPre, cPre;
-    if (!parseSemver (latest, lMaj, lMin, lPat, lPre)) return false;
-    if (!parseSemver (current, cMaj, cMin, cPat, cPre)) return false;
-    if (lMaj != cMaj) return lMaj > cMaj;
-    if (lMin != cMin) return lMin > cMin;
-    if (lPat != cPat) return lPat > cPat;
-    // Prerelease < release (e.g. 0.1.0 is newer than 0.1.0-rc1; 0.0.5-test is NOT newer than 0.0.5).
-    return lPre.isEmpty() && cPre.isNotEmpty();
+    const auto l = parseSemver (latest);
+    const auto c = parseSemver (current);
+    if (!l || !c) return false;
+    // Keep the existing policy: moving between prereleases of the same version is not an update.
+    if (l->is_prerelease() && c->is_prerelease())
+        return l->without_prerelease() > c->without_prerelease();
+    return *l > *c;
 }
 } // namespace juststem

@@ -1,10 +1,10 @@
 #pragma once
-#include "Loudness.h"
 
 #include "Audio.h"
 #include "Chords.h"
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +34,8 @@ struct LoudnessResult
 {
     float integratedLufs = -70; // EBU R128 / ITU-R BS.1770-4
     float samplePeakDb = -100;
+    std::optional<float> truePeakDb;      // dBTP
+    std::optional<float> loudnessRangeLu; // LU
 };
 
 /** Key from mono audio (use the mix of non-drum stems for best results). */
@@ -42,7 +44,7 @@ KeyResult detectKey (const std::vector<float>& mono, int rate);
 /** Tempo from mono audio (the drums stem works best). Searches 60-200 BPM. */
 TempoResult detectTempo (const std::vector<float>& mono, int rate);
 
-/** Integrated loudness of a stereo signal. */
+/** EBU R128 loudness and peaks of a stereo signal. */
 LoudnessResult measureLoudness (const std::vector<float>& left, const std::vector<float>& right, int rate);
 
 struct SongAnalysis
@@ -63,7 +65,4 @@ SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness);
 /** The chords alone (as analyzeSong finds them), for a known tempo and key: from the separated stems
     (guitar + piano + other, bass, drums), or from the mix when `stems` is empty. */
 ChordResult detectSongChords (const StereoAudio& mix, const StemMap& stems, float bpm, const KeyResult& key);
-
-/** K-weighting biquad coefficients for a sample rate: {b0,b1,b2,a1,a2} for the shelf, then the high-pass. */
-
 } // namespace juststem

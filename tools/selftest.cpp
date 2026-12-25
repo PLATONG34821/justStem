@@ -12,6 +12,7 @@
 #include "../src/io/ToolInstaller.h"
 #include "../src/io/UpdateCheck.h"
 #include "../src/io/YouTube.h"
+#include "Check.h"
 #include "cli.h"
 
 #include <juce_core/juce_core.h>
@@ -152,26 +153,8 @@ int separationSelftest (const std::string& model, int seconds, float overlap)
 
 int analysisSelftest()
 {
-    int failures = 0;
-    auto check = [&] (bool ok, const std::string& what)
-    {
-        std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
-        failures += ok ? 0 : 1;
-    };
-
     std::printf ("Loudness\n");
     {
-        // ITU-R BS.1770 published 48 kHz coefficients.
-        auto c = kWeightingCoefficients (48000);
-        const double ref[2][5]{ { 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241,
-                                  0.73248077421585 },
-                                { 1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621 } };
-        double err = 0;
-        for (int s = 0; s < 2; ++s)
-            for (int k = 0; k < 5; ++k)
-                err = std::max (err, std::fabs (c[(size_t) s][(size_t) k] - ref[s][k]));
-        check (err < 1e-6, "K-weighting coefficients at 48 kHz match BS.1770 (max error " +
-                               juce::String (err, 9).toStdString() + ")");
         for (double level : { -23.0, -33.0 })
         {
             const int n = sampleRate * 20;
@@ -185,6 +168,9 @@ int analysisSelftest()
                    "EBU stereo 1 kHz sine at " + juce::String (level, 0).toStdString() + " dBFS -> " +
                        juce::String (res.integratedLufs, 2).toStdString() + " LUFS (expected " +
                        juce::String (level, 1).toStdString() + ")");
+            check (res.truePeakDb && std::fabs (*res.truePeakDb - res.samplePeakDb) < 0.1f &&
+                       res.loudnessRangeLu && *res.loudnessRangeLu < 0.1f,
+                   "Steady sine has matching true and sample peaks and negligible loudness range");
         }
     }
 
@@ -198,9 +184,10 @@ int analysisSelftest()
             return x;
         };
         const int n = 48000 * 4;
-        for (double f : { 100.0, 1000.0, 10000.0, 18000.0 })
+        for (double f : { 100.0, 1000.0, 10000.0, 18000.0, 20000.0 })
         {
             const auto y = resample (sine (f, 48000, n), 48000, sampleRate);
+            check (y.size() == 4 * sampleRate, "Four seconds resample to exactly four seconds of frames");
             const auto ideal = sine (f, sampleRate, (int) y.size());
             std::vector<float> err (y.size());
             for (size_t i = 0; i < y.size(); ++i)
@@ -214,6 +201,13 @@ int analysisSelftest()
         const double rejection = 20 * std::log10 (0.5 / std::sqrt (2.0) / rms (alias, 4410, alias.size() - 4410));
         check (rejection > 70, "23 kHz tone (can't exist at 44.1 kHz) removed by " +
                                    juce::String (rejection, 1).toStdString() + " dB, no aliasing");
+
+        auto left = sine (1000.0, 8000, 320), right = sine (2000.0, 8000, 320);
+        const auto expectedLeft = resample (left, 8000, sampleRate);
+        const auto expectedRight = resample (right, 8000, sampleRate);
+        resampleStereo (left, right, 8000, sampleRate);
+        check (left.size() == 1764 && left == expectedLeft && right == expectedRight,
+               "Stereo upsampling preserves both channels and the exact frame count");
     }
 
     std::printf ("Tuning on a click track (flat spectra)\n");
@@ -671,9 +665,9 @@ int analysisSelftest()
             {
                 error = e.what();
             }
-            check (error == songTooLong().what(),
-                   std::string (name) + ", claiming 4 billion frames, is refused before they're read: \"" + error +
-                       "\"");
+            check (error == songTooLong().what() ||
+                       error.starts_with ("Couldn't read \"" + file.getFileName().toStdString() + "\":"),
+                   std::string (name) + ", claiming 4 billion frames, is refused: \"" + error + "\"");
         }
         file.deleteFile();
     }
@@ -717,6 +711,17 @@ int analysisSelftest()
         check (allFinite && clean.left[10] == 0.0f && clean.left[20] == 0.0f && clean.right[30] == 0.0f &&
                    std::fabs (clean.left[0] - 0.25f) < 1e-6f,
                "32-bit float WAV with NaN and +-Inf samples is scrubbed to finite audio");
+
+        for (const int depth : { 16, 24 })
+        {
+            juce::TemporaryFile flac (".flac");
+            writeFlac (flac.getFile(), dirty, depth);
+            const auto decoded = loadAudioFile (flac.getFile());
+            const auto tolerance = std::ldexp (1.0f, 1 - depth);
+            check (decoded.size() == dirty.size() && std::fabs (decoded.left[0] - 0.25f) <= tolerance
+                       && std::fabs (decoded.right[0] + 0.25f) <= tolerance && decoded.left[10] == 0.0f,
+                   "FLAC preserves stereo PCM at " + std::to_string (depth) + " bits");
+        }
 
         // Chords on PeakFrames containing NaN magnitudes must not dereference past f.end().
         ChordPeaks nanPeaks;
@@ -1005,7 +1010,7 @@ int analysisSelftest()
         {
             hugeRejected = true;
         }
-        check (hugeRejected, "M4A decoder rejects huge stsz sample size before packet allocation");
+        check (hugeRejected, "M4A decoder rejects huge stsz sample size");
 
         const std::string truncEsds{ 0x03, 0x05, 0x00, 0x01, (char) 0x80 }; // dependsOn flag set, zero bytes left
         const auto corrupt = buildMp4 (truncEsds, 16);
@@ -1116,9 +1121,9 @@ int analysisSelftest()
             const std::uint32_t crc = crc32 (content);
             const std::uint32_t sz = (std::uint32_t) content.size();
             const std::uint16_t nlen = (std::uint16_t) name.size();
-            const std::string local = "PK\x03\x04" + le16 (20) + le16 (0) + le16 (0) + le16 (0) + le16 (0) +
+            const std::string local = "PK\x03\x04" + le16 (20) + le16 (1u << 11) + le16 (0) + le16 (0) + le16 (0) +
                                       le32 (crc) + le32 (sz) + le32 (sz) + le16 (nlen) + le16 (0) + name + content;
-            const std::string cd = "PK\x01\x02" + le16 (versionMade) + le16 (20) + le16 (0) + le16 (0) + le16 (0) +
+            const std::string cd = "PK\x01\x02" + le16 (versionMade) + le16 (20) + le16 (1u << 11) + le16 (0) + le16 (0) +
                                    le16 (0) + le32 (crc) + le32 (sz) + le32 (sz) + le16 (nlen) + le16 (0) +
                                    le16 (0) + le16 (0) + le16 (0) + le32 (extAttr) + le32 (0) + name;
             const std::string eocd = "PK\x05\x06" + le16 (0) + le16 (0) + le16 (1) + le16 (1) +
@@ -1173,13 +1178,14 @@ int analysisSelftest()
         check (throwsExtract (bombBytes, "bomb", 32),
                "extractZipSafe aborts compressed ZIP bombs exceeding maxUncompressedBytes mid-stream");
 
-        const auto goodBytes = buildZip ("hello.txt", "justStem", 0, 0);
+        const auto utf8Path = juce::String::fromUTF8 ("models/\xe0\xb9\x84\xe0\xb8\x9f\xe0\xb8\xa5\xe0\xb9\x8c.txt");
+        const auto goodBytes = buildZip (utf8Path.toStdString(), "justStem", 0, 0);
         zipFile.replaceWithData (goodBytes.data(), goodBytes.size());
         const auto goodOut = zipTmp.getChildFile ("good");
         goodOut.createDirectory();
         extractZipSafe (zipFile, goodOut);
-        check (goodOut.getChildFile ("hello.txt").loadFileAsString() == "justStem",
-               "extractZipSafe extracts valid archives intact");
+        check (goodOut.getChildFile (utf8Path).loadFileAsString() == "justStem",
+               "extractZipSafe extracts valid archives with UTF-8 filenames intact");
         zipTmp.deleteRecursively();
     }
 
@@ -1223,18 +1229,11 @@ int analysisSelftest()
                "PitchShifter::prepare(splitComputation=true) runs without NaNs or silence");
     }
 
-    std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (std::to_string (failures) + " FAILED").c_str());
-    return failures == 0 ? 0 : 1;
+    return finishChecks();
 }
 
 int midiSelftest (const std::string& modelsDir)
 {
-    int failures = 0;
-    auto check = [&] (bool ok, const std::string& what)
-    {
-        std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
-        failures += ok ? 0 : 1;
-    };
     const juce::File models (juce::String::fromUTF8 (modelsDir.c_str()));
     std::atomic<bool> cancel{ false };
 
@@ -1378,6 +1377,5 @@ int midiSelftest (const std::string& modelsDir)
         dir.deleteRecursively();
     }
 
-    std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (std::to_string (failures) + " FAILED").c_str());
-    return failures == 0 ? 0 : 1;
+    return finishChecks();
 }

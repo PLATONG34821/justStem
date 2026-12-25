@@ -43,14 +43,6 @@ void clearFolder (const juce::File& dir)
     for (const auto& entry :
          juce::RangedDirectoryIterator (dir, false, "*", juce::File::findFilesAndDirectories,
                                         juce::File::FollowSymlinks::no))
-    {
-        const auto f = entry.getFile();
-        if (f.isSymbolicLink())
-            f.deleteFile();
-        else if (f.isDirectory())
-            f.deleteRecursively();
-        else
-            f.deleteFile();
-    }
+        entry.getFile().deleteRecursively(); // a file too; of a symbolic link, just the link
 }
 } // namespace juststem::storage

@@ -5,10 +5,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-#include <condition_variable>
+#include <atomic>
 #include <cstdint>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 namespace juststem::ui
@@ -16,7 +14,7 @@ namespace juststem::ui
 /** Overlay listing what justStem keeps on disk, with buttons to free space:
     saved songs (moved to the Trash, after confirming), the CoreML cache, the YouTube tools and
     temporary downloads. */
-class StoragePanel final : public juce::Component, private juce::Timer
+class StoragePanel final : public juce::Component, private juce::Timer, private juce::Thread
 {
 public:
     /** @param songOpenHere  folder of the song open in this plug-in (can't be opened again)
@@ -37,6 +35,8 @@ public:
     void refresh();
     /** Call when the plug-in's state changes: refreshes only if being busy or the songs in use changed. */
     void stateChanged();
+    /** False until the disk has been read once: the panel shows no sizes or song count until then. */
+    bool hasScanned() const { return scan.generation != 0; }
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -52,9 +52,10 @@ private:
         std::vector<storage::SavedSong> songs;
         juce::int64 songsBytes = 0, modelsBytes = 0, cacheBytes = 0, toolsBytes = 0, downloadsBytes = 0;
     };
-    void applyScanResult (const ScanResult&);
+    void showScan (ScanResult);
     void updateButtons();
     void timerCallback() override { stateChanged(); }
+    void run() override;
     juce::Rectangle<int> card() const;
     void confirm (const juce::String& title, const juce::String& message, const juce::String& action,
                   std::function<void()> then);
@@ -67,7 +68,7 @@ private:
     bool shownBusy = false, shownBusyHere = false;
     juce::File shownOpenHere;
     juce::Array<juce::File> shownInUse;
-    juce::int64 songsBytes = 0, modelsBytes = 0, cacheBytes = 0, toolsBytes = 0, downloadsBytes = 0;
+    ScanResult scan; // the one shown
 
     PillButton closeButton{ {}, icons::close() }, deleteAllButton{ {}, icons::trash() },
         showFolderButton{ {}, icons::folder() };
@@ -87,11 +88,7 @@ private:
     juce::OwnedArray<SongRow> rows;
     juce::Rectangle<int> songsHeader, otherArea;
 
-    std::mutex scanMutex;
-    std::condition_variable scanCv;
-    std::uint64_t scanGeneration = 0;
-    bool scanPending = false;
-    bool stopScan = false;
-    std::thread scanThread;
+    std::atomic<std::uint64_t> scanGeneration{ 0 };
+    const juce::Component::SafePointer<StoragePanel> safeThis{ this }; // for the scan thread to copy
 };
 } // namespace juststem::ui

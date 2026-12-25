@@ -1,16 +1,13 @@
 #include "Transcriber.h"
+#include "Fft.h"
+#include "OrtRuntime.h"
 
 #if defined(__APPLE__)
 #include "CoreMLNet.h"
 #endif
 
-#include <onnxruntime_cxx_api.h>
-
-#include <signalsmith-linear/fft.h>
-
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -20,10 +17,6 @@
 
 namespace juststem
 {
-Ort::Env& ortEnv(); // Separator.cpp: one ONNX Runtime environment for every model
-void configureOrtSession (Ort::SessionOptions& so, bool cpuSession);
-void appendDirectML (Ort::SessionOptions& so);
-
 namespace
 {
 void checkCancel (const std::atomic<bool>& cancel)
@@ -49,35 +42,6 @@ struct BadGpuOutput : std::runtime_error
 {
     BadGpuOutput() : std::runtime_error ("the MIDI model gave invalid output on the GPU") {}
 };
-
-/** ONNX Runtime takes native paths (wide strings on Windows); `path` is UTF-8. */
-std::unique_ptr<Ort::Session> openSession (const std::string& path, Backend backend = Backend::CPU)
-{
-    auto& env = ortEnv(); // initialises the ONNX Runtime C++ API table before SessionOptions is made
-    Ort::SessionOptions so;
-    configureOrtSession (so, backend == Backend::CPU);
-    if (backend == Backend::DirectML) appendDirectML (so);
-    const std::filesystem::path p (std::u8string (path.begin(), path.end()));
-    return std::make_unique<Ort::Session> (env, p.c_str(), so);
-}
-
-Ort::Value tensor (std::vector<float>& data, const std::vector<int64_t>& shape)
-{
-    ortEnv();
-    auto mem = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
-    return Ort::Value::CreateTensor<float> (mem, data.data(), data.size(), shape.data(), shape.size());
-}
-
-const float* requireFloatTensor (const Ort::Value& val, std::size_t expectedElements, const char* name)
-{
-    if (!val.IsTensor()) throw std::runtime_error (std::string (name) + " is not a tensor");
-    const auto info = val.GetTensorTypeAndShapeInfo();
-    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
-        throw std::runtime_error (std::string (name) + " is not float32");
-    if (info.GetElementCount() != expectedElements)
-        throw std::runtime_error (std::string (name) + " has unexpected element count");
-    return val.GetTensorData<float>();
-}
 
 int clampVelocity (long v) { return (int) std::clamp (v, 1L, 127L); }
 
@@ -247,9 +211,9 @@ std::vector<float> transkunFeatures (const std::vector<const float*>& channels, 
                 range[(std::size_t) m].second = std::max (range[(std::size_t) m].second, b + 1);
             }
 
-    signalsmith::linear::RealFFT<float> fft (windowSize);
+    Pow2Fft fft (windowSize);
     std::vector<float> frame ((std::size_t) windowSize), power ((std::size_t) bins);
-    std::vector<std::complex<float>> spec ((std::size_t) windowSize / 2);
+    std::vector<float> specRe ((std::size_t) windowSize / 2), specIm ((std::size_t) windowSize / 2);
     std::vector<float> out ((std::size_t) nFrames * mels * windows);
     const float norm = 1.0f / (float) windowSize / (float) x.size(); // rfft "ortho" squared, averaged over channels
     const double logEps = std::log (eps);
@@ -257,17 +221,18 @@ std::vector<float> transkunFeatures (const std::vector<const float*>& channels, 
         for (int w = 0; w < windows; ++w)
         {
             std::fill (power.begin(), power.end(), 0.0f);
+            const float* wv = win + (std::size_t) w * windowSize;
             for (const auto& v : x)
             {
                 const float* src = &v[(std::size_t) (f * hopSize)];
-                const float* wv = win + (std::size_t) w * windowSize;
                 for (int i = 0; i < windowSize; ++i)
                     frame[(std::size_t) i] = (src[i] - offset) * scale * wv[i];
-                fft.fft (frame.data(), spec.data());
-                power[0] += spec[0].real() * spec[0].real();
-                power[(std::size_t) bins - 1] += spec[0].imag() * spec[0].imag(); // Nyquist, packed with DC
+                fft.fft (frame.data(), specRe.data(), specIm.data());
+                power[0] += specRe[0] * specRe[0];
+                power[(std::size_t) bins - 1] += specIm[0] * specIm[0]; // Nyquist, packed with DC
                 for (int b = 1; b < bins - 1; ++b)
-                    power[(std::size_t) b] += std::norm (spec[(std::size_t) b]);
+                    power[(std::size_t) b] += specRe[(std::size_t) b] * specRe[(std::size_t) b] +
+                                              specIm[(std::size_t) b] * specIm[(std::size_t) b];
             }
             for (int m = 0; m < mels; ++m)
             {
@@ -303,7 +268,7 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
         const auto s = p.u8string();
         return std::string (s.begin(), s.end());
     };
-    auto heads = openSession (u8 (sibling (model::midiHeadsFile))); // small: the CPU is enough
+    auto heads = ort::openSession (u8 (sibling (model::midiHeadsFile)), Backend::CPU); // small: no GPU needed
     const char* inNames[]{ "featuresBatch" };
     const char* outNames[]{ "S", "ctx" };
     const char* headInNames[]{ "attr" };
@@ -360,11 +325,11 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             std::vector<int> lastP ((std::size_t) tracks, 0);
             if (nIntervals > 0)
             {
-                auto attrIn = tensor (attr, { nIntervals, 3 * ctxSize });
+                auto attrIn = ort::tensor (attr, { nIntervals, 3 * ctxSize });
                 auto attrOut = heads->Run (Ort::RunOptions{}, headInNames, &attrIn, 1, headOutNames, 2);
                 if (attrOut.size() < 2) throw std::runtime_error ("MIDI heads returned incomplete tensors");
-                const float* vel = requireFloatTensor (attrOut[0], (std::size_t) nIntervals * 128, "vel");
-                const float* of = requireFloatTensor (attrOut[1], (std::size_t) nIntervals * 4, "of");
+                const float* vel = ort::floats (attrOut[0], (std::size_t) nIntervals * 128, "vel");
+                const float* of = ort::floats (attrOut[1], (std::size_t) nIntervals * 4, "of");
                 std::size_t n = 0;
                 for (int k = 0; k < tracks; ++k)
                 {
@@ -461,18 +426,16 @@ Transcription transcribe (const std::string& modelPath, const StereoAudio& audio
             }
             else
             {
-                auto session = openSession (modelPath, backend);
+                auto session = ort::openSession (modelPath, backend);
                 std::vector<Ort::Value> out;
                 byType = decode (
                     [&] (std::vector<float>& features, int T)
                     {
-                        auto in = tensor (features, { 1, T, mels, windows });
+                        auto in = ort::tensor (features, { 1, T, mels, windows });
                         out = session->Run (Ort::RunOptions{}, inNames, &in, 1, outNames, 2);
                         if (out.size() < 2) throw std::runtime_error ("MIDI model returned incomplete tensors");
-                        return std::pair{
-                            requireFloatTensor (out[0], (std::size_t) T * T * tracks, "S"),
-                            requireFloatTensor (out[1], (std::size_t) tracks * T * ctxSize, "ctx")
-                        };
+                        return std::pair{ ort::floats (out[0], (std::size_t) T * T * tracks, "S"),
+                                          ort::floats (out[1], (std::size_t) tracks * T * ctxSize, "ctx") };
                     },
                     backend);
             }

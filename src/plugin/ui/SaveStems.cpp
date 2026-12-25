@@ -1,5 +1,6 @@
 #include "SaveStems.h"
 #include "../../io/AppPaths.h"
+#include "../Text.h"
 
 #include <filesystem>
 #include <new>
@@ -17,14 +18,13 @@ public:
     SaveStems (SongResultPtr s, int semis, juce::File folder, bool ownsDir, juce::Component* centreAround,
                std::function<void()> finished)
         : juce::ThreadWithProgressWindow (semis == 0 ? juce::String ("Saving stems")
-                                                     : "Saving stems transposed " +
-                                                           juce::String (semis > 0 ? "+" : "") + juce::String (semis),
+                                                     : "Saving stems transposed " + text::withSign (semis),
                                           true, true, -1, {}, centreAround),
           song (std::move (s)), semitones (semis), dir (std::move (folder)), createdDir (ownsDir),
           onFinished (std::move (finished))
     {
         setStatusMessage (semis == 0 ? "Copying 6 stems, the instrumental, the full mix and the MIDI..."
-                                     : "Pitch-shifting 6 stems, the instrumental, the full mix and the MIDI...");
+                                     : "Pitch-shifting 5 stems (keeping drums), the instrumental, the full mix and the MIDI...");
     }
 
     ~SaveStems() override
@@ -98,7 +98,7 @@ std::unique_ptr<StemExport> startSaveStems (SongResultPtr song, int semitones, c
     // A new folder each time ("... stems (2)"), created atomically so an earlier export is never overwritten.
     juce::String suffix = " stems";
     if (semitones != 0)
-        suffix << " (" << (semitones > 0 ? "+" : "") << semitones << ", "
+        suffix << " (" << text::withSign (semitones) << ", "
                << juce::String (song->analysis.key.transposed (semitones).name()) << ")";
     auto title = paths::folderNameFor (song->title);
     // Leave margin for suffix and collision counter inside 255-byte filesystem component limits.

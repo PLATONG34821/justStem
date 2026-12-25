@@ -1,14 +1,9 @@
-# Packaging: put ONNX Runtime (and optionally the models) where the plug-in finds them, sign (macOS), install.
+# What justStem's plug-ins ship besides the binary: ONNX Runtime, where OrtRuntime.cpp finds it, and optionally the
+# models, where justStemProcessor::defaultModelFile finds them.
 #
-#   juststem_package(<target> [INSTALL_DIR <dir>])
-#
-# Layout (the model is found by justStemProcessor::defaultModelFile):
-#   macOS bundles  Contents/Frameworks/<runtime>, Contents/Resources/<models>; ad-hoc signed
+#   macOS bundles  Contents/Frameworks/<runtime>, Contents/Resources/<models>
 #   VST3 bundles   Contents/<arch>/<runtime> next to the binary, Contents/Resources/<models>
 #   Standalone     <runtime> and <models> next to the executable
-#
-# Done here rather than with JUCE's COPY_PLUGIN_AFTER_BUILD, which installs before the extra
-# files are added and (on macOS) before the bundle is re-signed.
 
 set(JUSTSTEM_BUNDLE_MODELS "FAST" CACHE STRING "Models to bundle inside plug-in packages: FAST, ALL, or OFF")
 set_property(CACHE JUSTSTEM_BUNDLE_MODELS PROPERTY STRINGS FAST ALL OFF)
@@ -57,66 +52,39 @@ function(juststem_copy_runtime target)
     endif()
 endfunction()
 
-function(juststem_package target)
-    cmake_parse_arguments(ARG "" "INSTALL_DIR" "" ${ARGN})
-    get_target_property(format ${target} JUCE_TARGET_KIND_STRING)
-
-    if(APPLE)
-        set(contents "$<TARGET_BUNDLE_CONTENT_DIR:${target}>")
-        if(JUSTSTEM_MODELS)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources"
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${JUSTSTEM_MODELS} "${contents}/Resources/"
-                VERBATIM)
-        endif()
-        if(JUSTSTEM_MIDI_COREML_DIR)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources"
-                COMMAND ${CMAKE_COMMAND} -E copy_directory "${JUSTSTEM_MIDI_COREML_DIR}" "${contents}/Resources/transkun_piano.mlpackage"
-                VERBATIM)
-        endif()
+# Called by juststem_add_plugin for each format, before it's signed.
+function(juststem_add_bundle_files target)
+    juststem_resources_dir(${target} resources)
+    if(JUSTSTEM_MODELS)
         add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Frameworks"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "${contents}/Frameworks/"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${resources}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${JUSTSTEM_MODELS} "${resources}/"
+            VERBATIM)
+    endif()
+    if(JUSTSTEM_MIDI_COREML_DIR)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${JUSTSTEM_MIDI_COREML_DIR}" "${resources}/transkun_piano.mlpackage"
+            VERBATIM)
+    endif()
+    if(APPLE)
+        set(frameworks "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${frameworks}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "${frameworks}/"
             # On CI, re-signing Microsoft's signed dylib prints "timestamps differ by 181 seconds" and the
             # chain stops there (touch did not help). Drop the existing signature first (unconfirmed; see CI).
-            COMMAND codesign --remove-signature "${contents}/Frameworks/libonnxruntime.1.dylib"
-            COMMAND codesign --force --sign - "${contents}/Frameworks/libonnxruntime.1.dylib"
-            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${target}>"
+            COMMAND codesign --remove-signature "${frameworks}/libonnxruntime.1.dylib"
+            COMMAND codesign --force --sign - "${frameworks}/libonnxruntime.1.dylib"
             VERBATIM)
         set_target_properties(${target} PROPERTIES
-            BUILD_RPATH "@loader_path/../Frameworks"
-            INSTALL_RPATH "@loader_path/../Frameworks")
-        set(bundle "$<TARGET_BUNDLE_DIR:${target}>")
-        set(bundle_name "$<TARGET_BUNDLE_DIR_NAME:${target}>")
+            BUILD_RPATH "@loader_path/../Frameworks" INSTALL_RPATH "@loader_path/../Frameworks")
     else()
-        set(binary_dir "$<TARGET_FILE_DIR:${target}>")
-        if(format STREQUAL "VST3")
-            set(model_dir "${binary_dir}/../Resources") # <name>.vst3/Contents/Resources
-            set(bundle "${binary_dir}/../..")          # <name>.vst3
-            set(bundle_name "${PROJECT_NAME}.vst3")
-        else()
-            set(model_dir "${binary_dir}")
-        endif()
         add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "${binary_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORT_RUNTIME_FILES} "$<TARGET_FILE_DIR:${target}>"
             VERBATIM)
-        if(JUSTSTEM_MODELS)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E make_directory "${model_dir}"
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${JUSTSTEM_MODELS} "${model_dir}/"
-                VERBATIM)
-        endif()
         if(UNIX) # Linux: find the runtime next to the binary
             set_target_properties(${target} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
         endif()
-    endif()
-
-    if(ARG_INSTALL_DIR AND DEFINED bundle)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_INSTALL_DIR}"
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARG_INSTALL_DIR}/${bundle_name}"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${bundle}" "${ARG_INSTALL_DIR}/${bundle_name}"
-            VERBATIM)
     endif()
 endfunction()

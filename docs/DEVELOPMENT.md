@@ -4,16 +4,20 @@
 
 ### Prerequisites
 
-- **All OSes:** CMake ≥ 3.28, Ninja, a C++20 compiler, and Python 3.12 (for preparing ONNX models;
+- **All OSes:** CMake ≥ 3.28, Ninja, GNU Make, a C++20 compiler, and Python 3.12 (for preparing ONNX models;
   `onnxruntime` wheels target 3.12).
-- **macOS:** Xcode command-line tools (Apple Silicon `arm64`, macOS 12+ deployment target).
-- **Windows:** Visual Studio 2022 (run commands from a Developer Command Prompt, x64).
+- **macOS:** Xcode command-line tools (Apple Silicon `arm64`, macOS 14+ deployment target required by ONNX Runtime).
+- **Windows:** Visual Studio 2022 (run commands from a Developer Command Prompt, x64) and MSYS2
+  with GNU Make (`pacman -S make`). For an MSYS2 installation outside `C:/msys64`, set `JUSTSTEM_MSYS2_ROOT` in CMake.
 - **Linux:** GCC or Clang, `libcurl4-openssl-dev`, and JUCE's system packages (see the apt list in
   [`.github/workflows/build.yml`](../.github/workflows/build.yml)).
 
 CMake downloads and SHA-256-verifies JUCE (`8.0.15`), ONNX Runtime (`1.32.0` on macOS/Linux,
-`Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FAAD2
-(`2.11.4`), Signalsmith Linear (`0.6.4`), and Signalsmith Stretch (`1.4.0`).
+`Microsoft.ML.OnnxRuntime.DirectML 1.24.4` + `Microsoft.AI.DirectML 1.15.4` on Windows), FFmpeg
+(`8.1.4`), r8brain-free-src (`6.5`), libebur128 (`1.2.6`), libFLAC (`1.5.0`), libarchive (`3.8.11`),
+reproc, Signalsmith Linear (`0.6.4`), Signalsmith Stretch (`1.4.0`), Neargye semver (`1.0.1`), and
+CLI11 (`2.7.2`, developer CLI only).
+Choose a build directory whose absolute path has no spaces, as required by FFmpeg’s build system.
 
 ### 1. Prepare the models
 
@@ -104,21 +108,21 @@ songs or YouTube links from the terminal (see the usage header in [`tools/cli.cp
 
 | Path | Purpose |
 |---|---|
-| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Loudness.h`, `Dsp.*`, `Resampler.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.mm`). Plain C++ + ONNX Runtime, no JUCE. |
+| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Fft.h`, `Dsp.*`, `Resampler.*`, `OrtRuntime.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.*`). Plain C++ + ONNX Runtime (plus `r8brain`, `libebur128`, Signalsmith), no JUCE. |
 | `src/io/` | Audio file I/O and downloads using JUCE (`AudioFiles.*`, `M4aDecoder.*`, `YouTube.*`, `ToolInstaller.*`, `Storage.*`, `UpdateCheck.*`, `AppPaths.h`, `SupportPaths.h`). |
-| `src/plugin/` | AudioProcessor, editor, background jobs, stem player, and UI (`PluginProcessor.*`, `PluginEditor.*`, `SongJob.*`, `SongResult.*`, `StemPlayer.*`, `Text.h`, `ui/*`). |
+| `src/plugin/` | AudioProcessor, editor, message bridge, background jobs, stem player, transposed drag-export cache, and UI (`PluginProcessor.*`, `PluginEditor.*`, `MessageBridge.h`, `SongJob.*`, `SongResult.*`, `StemPlayer.*`, `TransposedFiles.*`, `Text.h`, `ui/*` including shared `ThemeCore.*`, `ThemeButtons.*`, `Gauge.*`). |
 | `tools/` | Developer executables, not shipped (`cli.cpp`, `selftest.cpp`, `uitest.cpp`, `host_test.cpp`, `Check.h`, `UiTest.h`). |
 | `scripts/` | Model fetching and ONNX / Core ML preparation (`fetch_model.sh`, `prepare_demucs_onnx.py`, `prepare_roformer_onnx.py`, `prepare_transkun_coreml.py`, `requirements.txt`). |
 | `resources/` | Embedded Inter fonts (`fonts/*.ttf`) and font/icon licences (`fonts/OFL-LICENSE.txt`, `icons/PHOSPHOR-LICENSE.txt`). |
 | `docs/` | This guide and the README screenshots (`docs/screenshots/*.png`). |
-| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `Packaging.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
+| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `FFmpeg.cmake`, `Archive.cmake`, `Flac.cmake`, `Packaging.cmake`, `SuitePlatform.cmake`, `SuitePackaging.cmake`, `SuiteCli.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
 | `.github/` | CI workflows for building, testing, signing/notarizing, packaging, and `justAudio` sync (`build.yml`, `notify-justaudio.yml`). |
 
 ## Where files go
 
 | What | macOS | Windows | Linux |
 |---|---|---|---|
-| Songs & stems (8 FLACs + `info.json` + optional `.mid`) | `~/Music/justStem/<song title>/` | `%USERPROFILE%\Music\justStem\<song title>\` | `~/Music/justStem/<song title>/` |
+| Songs & stems (8 FLACs + `info.json` + optional `.mid`, and `transposed (+3)` folders with the files dragged in another key) | `~/Music/justStem/<song title>/` | `%USERPROFILE%\Music\justStem\<song title>\` | `~/Music/justStem/<song title>/` |
 | Downloaded HQ & MIDI models | `~/Library/Application Support/justStem/models/` | `%APPDATA%\justStem\models\` | `~/.config/justStem/models/` |
 | `yt-dlp` and `Deno` helpers | `~/Library/Application Support/justStem/bin/` | `%APPDATA%\justStem\bin\` | `~/.config/justStem/bin/` |
 | Core ML compiled model cache | `~/Library/Application Support/justStem/coreml-cache/` | — | — |
@@ -137,13 +141,14 @@ songs or YouTube links from the terminal (see the usage header in [`tools/cli.cp
 ## Under the hood
 
 `Separator` runs 6-stem ONNX models in crossfaded chunks using Core ML on macOS, DirectML on
-Windows, or CPU (Linux and GPU fallback). `ToolInstaller` verifies pinned SHA-256 digests (or
-release `SHA256SUMS`) for downloaded models, `yt-dlp`, and `Deno` over HTTPS before installing them.
+Windows, or CPU (Linux and GPU fallback). `ToolInstaller` downloads over HTTPS and checks every file
+before installing it: the models against SHA-256 digests in the source (`modelAssets`, with the release
+each model is in), `yt-dlp` and `Deno` against the checksums published with their releases.
 
 ### Audio formats
 
 justStem decodes WAV, AIFF, FLAC, Ogg Vorbis, MP3, and M4A (AAC-LC and HE-AAC, including
-YouTube's fragmented MP4 streams) via JUCE readers and an in-house MP4 reader + FAAD2 decoder.
+YouTube's fragmented MP4 streams). JUCE reads WAV, AIFF, FLAC and Ogg Vorbis. The bundled FFmpeg reads MP3 and M4A.
 Encoder delay and padding (`iTunSMPB`, MP4 edit lists, LAME/FFmpeg MP3 tags) are trimmed for
 gapless, sample-aligned stems at 44.1 kHz.
 
@@ -177,10 +182,25 @@ fallback. If MIDI fails on a stem, the split still succeeds and logs the fallbac
 
 ### Transpose
 
-Live stem preview uses Signalsmith Stretch (`PitchShifter`) and reads ahead by the shifter's
-latency so playback stays aligned with the DAW transport. With non-zero **Transpose**, **Save all**
-runs offline `pitchShift` across stems (three at a time) into a new folder as 24-bit WAVs and
-writes transposed `.mid` files.
+Live stem preview uses Signalsmith Stretch (`PitchShifter`) on the pitched stems (`vocals`, `bass`,
+`guitar`, `piano`, `other`), leaving `drums` unshifted through a matching delay line so playback
+stays aligned with the DAW transport. The vocals go through their own shifter with formant
+preservation on (`setPreserveFormants`), so a voice keeps its size at larger shifts; the other
+stems, which are chords and bass, go through a second one without it. With non-zero **Transpose**,
+**Save all** runs offline `pitchShift` across the 5 pitched stems (three at a time, vocals with formant
+preservation, keeping `drums` unshifted) into a new folder as 24-bit WAVs and writes transposed `.mid`
+files.
+
+Drag and drop follows the key too: while the song is transposed, `TransposedFiles` (owned by the
+processor, asked for by the editor) renders the same files in the background, after a short pause so
+stepping through keys only renders the last one. The drag handles are dimmed or crossed out, with a
+"preparing" tooltip, until they are ready. The drums are dragged from there too, because all of a key's
+files are lowered together when one would clip: the song's own drums could be too loud beside them.
+
+The files wait in a cache, `<song folder>/.transposed (+3)`, deleted once no justStem in the process has
+that song at that key. A DAW may go on playing the very file it was given, though, so a file that is
+dragged moves to `<song folder>/transposed (+3)` first (`TransposedFiles::keep`) and stays there as long
+as the song.
 
 ## Third-party licences
 
@@ -188,8 +208,18 @@ writes transposed `.mid` files.
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): MIT
 - [Inter](https://rsms.me/inter/) font (embedded UI typeface): SIL Open Font License 1.1 — [`resources/fonts/OFL-LICENSE.txt`](../resources/fonts/OFL-LICENSE.txt)
 - [Phosphor Icons](https://phosphoricons.com) (UI icons in `src/plugin/ui/ThemeCore.cpp` and `Theme.cpp`): MIT — [`resources/icons/PHOSPHOR-LICENSE.txt`](../resources/icons/PHOSPHOR-LICENSE.txt)
-- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear): MIT
-- [FAAD2](https://github.com/knik0/faad2): GPL-2.0-or-later (used under GPL-3.0 with AGPL-3.0)
+- [Signalsmith Stretch 1.4.0](https://github.com/Signalsmith-Audio/signalsmith-stretch) & [Signalsmith Linear 0.6.4](https://github.com/Signalsmith-Audio/linear): MIT (`Signalsmith-Stretch-LICENSE.txt` and `Signalsmith-Linear-LICENSE.txt` bundled)
+- [FFmpeg](https://ffmpeg.org/): the bundled build uses GPL-3.0-or-later with justStem's AGPL-3.0.
+  The exact upstream source archive accompanies releases. [FFmpeg.cmake](../cmake/FFmpeg.cmake)
+  pins the archive and records the build configuration.
+- [libebur128](https://github.com/jiixyj/libebur128/tree/v1.2.6) (MIT) measures integrated LUFS, sample peak, true peak, and loudness range (`libebur128-LICENSE.txt` bundled; Windows also uses its bundled BSD-licensed queue header, `libebur128-queue-LICENSE.txt`).
+- [r8brain-free-src](https://github.com/avaneev/r8brain-free-src/blob/version-6.5/LICENSE) (MIT, `r8brain-LICENSE.txt` bundled).
+  Sample rate converter designed by Aleksey Vaneev of Voxengo.
+- [libFLAC 1.5.0](https://github.com/xiph/flac/tree/1.5.0): BSD-3-Clause (`FLAC-LICENSE.txt` bundled)
+- [libarchive 3.8.11](https://github.com/libarchive/libarchive/tree/v3.8.11): BSD-2-Clause (`libarchive-LICENSE.txt` bundled; Windows builds without system zlib also bundle [zlib 1.3.2](https://github.com/madler/zlib/tree/v1.3.2), zlib license, `zlib-LICENSE.txt`)
+- [reproc](https://github.com/DaanDeMeyer/reproc): MIT (`reproc-LICENSE.txt` bundled)
+- [Neargye semver 1.0.1](https://github.com/Neargye/semver/tree/v1.0.1): MIT (`Neargye-semver-LICENSE.txt` bundled)
+- [CLI11 2.7.2](https://github.com/CLIUtils/CLI11/tree/v2.7.2): BSD-3-Clause (developer `juststem_cli` only, not shipped)
 - [DirectML](https://github.com/microsoft/DirectML) (Windows builds only): Microsoft Software License Terms (`DirectML.dll`)
 - [HT-Demucs](https://github.com/facebookresearch/demucs) / [StemSplitio ONNX export](https://huggingface.co/StemSplitio/htdemucs-6s-onnx): MIT
 - BS-RoFormer SW 6-stem ([elicwhite ONNX export](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx), MIT code): weights have no stated licence (originally rehosted as `jarredou/BS-ROFO-SW-Fixed`, `license: unknown`, now deleted); justStem treats the weights as CC-BY-NC-SA-4.0 (non-commercial use only).
@@ -198,9 +228,11 @@ writes transposed `.mid` files.
 
 ## Shared files
 
-Common suite files (such as `UpdateCheck.*`, `SupportPaths.h`, `tools/Check.h`, `tools/UiTest.h`,
-`tools/host_test.cpp`, `cmake/SuiteSetup.cmake`, `cmake/SuiteTargets.cmake`, `.editorconfig`,
-`.clang-format`, and `.github/workflows/notify-justaudio.yml`) come from
+Common suite files (such as `MessageBridge.h`, `UpdateCheck.*`, `SupportPaths.h`, `ThemeCore.*`,
+`ThemeButtons.*`, `Gauge.*`, `tools/Check.h`, `tools/UiTest.h`, `tools/host_test.cpp`,
+`cmake/SuitePlatform.cmake`, `cmake/SuiteSetup.cmake`, `cmake/SuiteTargets.cmake`,
+`cmake/SuitePackaging.cmake`, `cmake/SuiteCli.cmake`, `.editorconfig`, `.clang-format`, and
+`.github/workflows/notify-justaudio.yml`) come from
 [`justAudio/shared/`](https://github.com/PLATONG34821/justAudio/tree/main/shared). Edit the
 canonical copy there, run `python3 shared/sync.py` from `justAudio`, and verify with
 `python3 shared/sync.py --check` before committing. See

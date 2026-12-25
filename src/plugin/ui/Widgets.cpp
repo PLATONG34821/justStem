@@ -6,140 +6,6 @@
 
 namespace juststem::ui
 {
-namespace
-{
-constexpr float pi = juce::MathConstants<float>::pi;
-
-/** Angles for a 270° gauge: from 225° (bottom-left) clockwise to 135° (bottom-right). */
-constexpr float gaugeStart = -0.75f * pi, gaugeEnd = 0.75f * pi;
-
-juce::ColourGradient accentGradient (juce::Rectangle<float> r)
-{
-    return juce::ColourGradient (Palette::accentFrom, r.getX(), r.getBottom(), Palette::accentTo, r.getRight(),
-                                 r.getY(), false);
-}
-} // namespace
-
-// ============================================================================ gauge
-Gauge::Layout Gauge::layout() const
-{
-    const auto bounds = getLocalBounds().toFloat();
-    Layout l;
-    l.size = std::min (bounds.getWidth(), bounds.getHeight());
-    l.outer = bounds.withSizeKeepingCentre (l.size, l.size).reduced (4.0f);
-    l.disc = l.outer.reduced (l.size * 0.14f);
-    const auto& d = l.disc;
-    l.caption = { d.getX(), d.getY() + d.getHeight() * 0.18f, d.getWidth(), l.size * 0.06f };
-    l.value = d.withSizeKeepingCentre (d.getWidth() * 0.50f, l.size * 0.25f);
-    l.unit = { d.getX(), l.outer.getCentreY() + l.size * 0.13f, d.getWidth(), l.size * 0.07f };
-    return l;
-}
-
-Gauge::Lines Gauge::lines() const
-{
-    const auto l = layout();
-    return { l.caption.getCentreY(), l.value.getCentreY(), l.unit.getCentreY() };
-}
-
-void Gauge::paint (juce::Graphics& g)
-{
-    const auto l = layout();
-    const float size = l.size;
-    const auto& outer = l.outer;
-    const auto& disc = l.disc;
-    const auto c = outer.getCentre();
-
-    // Outer hairline ring and a darker inner disc with a soft rim.
-    g.setColour (Palette::hairline);
-    g.drawEllipse (outer, 1.0f);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1d1e21), c.x, c.y - disc.getHeight() * 0.5f,
-                                             juce::Colour (0xff121315), c.x, c.y + disc.getHeight() * 0.5f, false));
-    g.fillEllipse (disc);
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
-    g.drawEllipse (disc, 1.0f);
-
-    // Arc track + value.
-    const float arcR = (outer.getWidth() * 0.5f) - size * 0.07f;
-    const float thickness = size * 0.045f;
-    juce::Path track;
-    track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, gaugeStart, gaugeEnd, true);
-    g.setColour (juce::Colours::white.withAlpha (0.06f));
-    g.strokePath (track, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    const auto pointAt = [&] (float angle, float radius)
-    { return juce::Point<float> (c.x + radius * std::sin (angle), c.y - radius * std::cos (angle)); };
-    if (state.slots > 0)
-    {
-        // A faint dot per position, and the active position as a lit segment.
-        const float step = (gaugeEnd - gaugeStart) / (float) state.slots;
-        g.setColour (juce::Colours::white.withAlpha (0.22f));
-        for (int i = 0; i < state.slots; ++i)
-        {
-            const auto p = pointAt (gaugeStart + step * ((float) i + 0.5f), arcR);
-            g.fillEllipse (juce::Rectangle<float> (thickness * 0.3f, thickness * 0.3f).withCentre (p));
-        }
-        if (state.activeSlot >= 0 && state.activeSlot < state.slots)
-        {
-            const float a0 = gaugeStart + step * (float) state.activeSlot + 0.02f, a1 = a0 + step - 0.04f;
-            juce::Path seg;
-            seg.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, a1, true);
-            g.setColour (Palette::accentTo.withAlpha (0.18f)); // soft glow
-            g.strokePath (seg, juce::PathStrokeType (thickness * 2.2f, juce::PathStrokeType::curved,
-                                                     juce::PathStrokeType::rounded));
-            g.setGradientFill (accentGradient (outer));
-            g.strokePath (
-                seg, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-    }
-    else if (state.fraction >= 0)
-    {
-        juce::Path arc;
-        const float end = gaugeStart + (gaugeEnd - gaugeStart) * (float) juce::jlimit (0.0, 1.0, state.fraction);
-        arc.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, gaugeStart, std::max (end, gaugeStart + 0.01f), true);
-        g.setGradientFill (accentGradient (outer));
-        g.strokePath (arc, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    }
-    // Caption, big value, unit.
-    g.setColour (Palette::dim);
-    // Long captions (e.g. a translated one) shrink to stay inside the disc at that height.
-    {
-        const auto caption = state.caption.toUpperCase();
-        auto f = capsFont (size * 0.04f);
-        const float maxW = disc.getWidth() * 0.80f;
-        const float w = juce::GlyphArrangement::getStringWidth (f, caption);
-        if (w > maxW) f = capsFont (size * 0.04f * std::max (0.7f, maxW / w));
-        g.setFont (f);
-        g.drawText (caption, l.caption, juce::Justification::centred, true);
-    }
-    g.setColour (Palette::text);
-    g.setFont (font (Weight::ExtraLight, size * 0.22f));
-    g.drawFittedText (state.value, l.value.toNearestInt(), juce::Justification::centred, 1, 0.6f);
-    g.setColour (Palette::dim);
-    g.setFont (font (Weight::Light, size * 0.055f));
-    g.drawText (state.unit, l.unit, juce::Justification::centred, false);
-}
-
-// ============================================================================ tab button
-void TabButton::paintButton (juce::Graphics& g, bool over, bool)
-{
-    // One half of a segmented control (the editor draws the shared pill behind both halves):
-    // the selected segment is a filled inner pill.
-    const bool on = getToggleState();
-    const auto r = getLocalBounds().toFloat().reduced (3.0f);
-    if (on)
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.13f));
-        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-    }
-    else if (over)
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.04f));
-        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-    }
-    g.setFont (capsFont (11.0f));
-    g.setColour (on ? Palette::text : over ? Palette::dim.brighter (0.3f) : Palette::dim);
-    g.drawText (getButtonText().toUpperCase(), getLocalBounds(), juce::Justification::centred, false);
-}
-
 // ============================================================================ icon button
 void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
@@ -283,7 +149,9 @@ void DragHandle::mouseDrag (const juce::MouseEvent& e)
     // drops straight away and gives the DAW the file twice (seen in Waveform).
     if (!mouseButtonReallyDown()) return;
     dragging = true;
-    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+    const auto given = onDrag ? onDrag (file) : file;
+    if (given.existsAsFile())
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ given.getFullPathName() }, false, this);
 }
 
 // ============================================================================ stem row
@@ -322,34 +190,38 @@ StemRow::StemRow (juce::String n, const juce::Path& i) : name (std::move (n)), i
     addAndMakeVisible (drag);
 }
 
-void StemRow::setMidiFile (const juce::File& f, bool canHaveMidi)
+namespace
+{
+juce::String inBrackets (const juce::String& note) { return note.isEmpty() ? note : " (" + note + ")"; }
+} // namespace
+
+void StemRow::setFile (const juce::File& f, const juce::String& note)
+{
+    drag.setFile (f);
+    drag.setTooltip ("Drag onto a track in your DAW" + inBrackets (note));
+    drag.setTitle ("Drag " + name + " onto a track" + inBrackets (note));
+}
+
+void StemRow::setMidiFile (const juce::File& f, bool canHaveMidi, const juce::String& note)
 {
     midi.setFile (f);
     midi.setVisible (canHaveMidi);
-    updateMidiText();
-}
-
-void StemRow::updateMidiText()
-{
-    if (!midi.getFile().existsAsFile())
+    if (f.existsAsFile() || note.isNotEmpty())
+    {
+        midi.setTooltip ("Drag the notes (MIDI) onto a track in your DAW" + inBrackets (note));
+        midi.setTitle ("Drag " + name + " MIDI onto a track" + inBrackets (note));
+    }
+    else
     {
         midi.setTooltip ("No MIDI for this stem (it's almost silent, or MIDI was off when the song was split)");
         midi.setTitle ("No MIDI for " + name);
-        return;
     }
-    const juce::String note = transposed ? " (original key; use Save all for transposed MIDI)" : "";
-    midi.setTooltip ("Drag the notes (MIDI) onto a track in your DAW" + note);
-    midi.setTitle ("Drag " + name + " MIDI onto a track" + note);
 }
 
-void StemRow::setTransposed (bool isTransposed)
+void StemRow::setOnDrag (const std::function<juce::File (const juce::File&)>& onDrag)
 {
-    transposed = isTransposed;
-    drag.setTooltip (transposed ? "Drag onto a track in your DAW (original key; use Save all for transposed stems)"
-                                : "Drag onto a track in your DAW");
-    drag.setTitle ("Drag " + name + " onto a track" +
-                   (transposed ? " (original key; use Save all for transposed stems)" : ""));
-    updateMidiText();
+    drag.onDrag = onDrag;
+    midi.onDrag = onDrag;
 }
 
 void StemRow::refresh()

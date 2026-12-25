@@ -1,10 +1,10 @@
 #include "Dsp.h"
 
 #include <signalsmith-linear/fft.h>
+#include <signalsmith-linear/linear.h>
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <numbers>
 
 namespace juststem::dsp
@@ -13,20 +13,20 @@ namespace
 {
 struct RealFft
 {
-    explicit RealFft (int n) : n (n), fft ((size_t) n), spec ((size_t) n / 2) {}
+    explicit RealFft (int n) : n (n), fft ((size_t) n), specRe ((size_t) n / 2), specIm ((size_t) n / 2) {}
 
     void magnitudes (const float* x, float* mag)
     {
-        fft.fft (x, spec.data());
-        mag[0] = std::abs (spec[0].real());
-        mag[n / 2] = std::abs (spec[0].imag());
-        for (int k = 1; k < n / 2; ++k)
-            mag[k] = std::abs (spec[(size_t) k]);
+        fft.fft (x, specRe.data(), specIm.data());
+        mag[0] = std::abs (specRe[0]);
+        mag[n / 2] = std::abs (specIm[0]);
+        linear (mag + 1, (size_t) (n / 2 - 1)) = linear (specRe.data() + 1, specIm.data() + 1).abs();
     }
 
+    signalsmith::linear::Linear linear;
     int n;
     signalsmith::linear::RealFFT<float> fft;
-    std::vector<std::complex<float>> spec;
+    std::vector<float> specRe, specIm;
 };
 } // namespace
 

@@ -5,7 +5,6 @@ namespace juststem::ui
 namespace
 {
 constexpr int cardW = 400, cardH = 190, pad = 28, btnH = 36;
-constexpr float radius = 18.0f;
 } // namespace
 
 UpdatePopup::UpdatePopup (const juce::String& v) : version (v)
@@ -34,14 +33,8 @@ juce::Rectangle<int> UpdatePopup::card() const
 
 void UpdatePopup::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::black.withAlpha (0.6f));
-    const auto c = card();
-    g.setColour (Palette::bgTop.darker (0.25f));
-    g.fillRoundedRectangle (c.toFloat(), radius);
-    g.setColour (Palette::panelBorder);
-    g.drawRoundedRectangle (c.toFloat().reduced (0.5f), radius, 1.0f);
-
-    auto r = c.reduced (pad, pad);
+    paintOverlay (g, card());
+    auto r = card().reduced (pad, pad);
     g.setColour (Palette::text);
     g.setFont (font (Weight::Light, 24.0f));
     g.drawText ("justStem " + version + " is out", r.removeFromTop (32), juce::Justification::centredLeft, true);

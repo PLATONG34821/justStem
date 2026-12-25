@@ -7,57 +7,6 @@
 
 namespace juststem::ui
 {
-/** The centre dial: a 270° arc (blue gradient) around a big thin number, with a caption above
-    and a unit below. With `slots` set, the arc is split into that many positions and only the
-    active one is lit (for values that aren't amounts, like the key's place on the Camelot wheel). */
-class Gauge final : public juce::Component
-{
-public:
-    struct State
-    {
-        double fraction = -1;           // arc fill 0..1; < 0: no arc (idle)
-        int slots = 0, activeSlot = -1; // slots > 0: light one position instead of filling
-        juce::String value = "--", unit, caption;
-        bool operator== (const State& o) const
-        {
-            return juce::exactlyEqual (fraction, o.fraction) && slots == o.slots && activeSlot == o.activeSlot &&
-                   value == o.value && unit == o.unit && caption == o.caption;
-        }
-    };
-    /** Repaints only when something changed (it's set many times a second while working). */
-    void set (State s)
-    {
-        if (s == state) return;
-        state = std::move (s);
-        setTitle ((state.caption + ": " + state.value + " " + state.unit).trim()); // what a screen reader says
-        repaint();
-    }
-    void paint (juce::Graphics&) override;
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
-    {
-        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
-    }
-
-    /** Vertical centres of the caption, value and unit lines, in the gauge's own coordinates,
-        so text beside the gauge can line up with them. */
-    struct Lines
-    {
-        float caption, value, unit;
-    };
-    Lines lines() const;
-
-private:
-    /** Where everything goes, for paint() and lines(). */
-    struct Layout
-    {
-        float size;
-        juce::Rectangle<float> outer, disc, caption, value, unit;
-    };
-    Layout layout() const;
-
-    State state;
-};
-
 /** Text the editor paints itself (tempo, loudness), for screen readers: an invisible component over it,
     which lets the mouse through. Its title is the text. */
 class ReadoutText final : public juce::Component
@@ -68,14 +17,6 @@ public:
     {
         return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
     }
-};
-
-/** One segment of a segmented control: spaced uppercase text, a filled pill when selected (toggle state). */
-class TabButton final : public juce::Button
-{
-public:
-    explicit TabButton (const juce::String& name) : juce::Button (name) {}
-    void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
 /** Round button with a filled icon (play / pause). */
@@ -133,12 +74,15 @@ public:
     }
     void setFile (juce::File f)
     {
+        if (f == file && fileExists == f.existsAsFile()) return;
         file = std::move (f);
         fileExists = file.existsAsFile();
         setMouseCursor (fileExists ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
     const juce::File& getFile() const { return file; }
+    /** Called with the file as a drag starts; returns the file to give the DAW instead (none: no drag). */
+    std::function<juce::File (const juce::File&)> onDrag;
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { dragging = false; }
     void mouseDrag (const juce::MouseEvent&) override;
@@ -163,12 +107,16 @@ public:
     /** Full mix / Instrumental row: no player controls, just drag. */
     StemRow (juce::String name, const juce::Path& icon);
 
-    void setFile (const juce::File& f) { drag.setFile (f); }
+    /** The row's audio file. `note` goes in the handle's tooltip, e.g. "transposed +3", or why there's no
+        file to drag yet. */
+    void setFile (const juce::File&, const juce::String& note);
     /** The stem's MIDI file, for a stem that can have one (midiStems): its handle drags the file, or
         shows crossed out while there's none (an almost silent stem, a failed one, or a song split
-        before justStem made MIDI). Other stems have no MIDI handle. */
-    void setMidiFile (const juce::File& f, bool canHaveMidi);
-    void setTransposed (bool transposed);
+        before justStem made MIDI). Other stems have no MIDI handle. `note` as in setFile, empty when
+        the stem has no MIDI. */
+    void setMidiFile (const juce::File&, bool canHaveMidi, const juce::String& note);
+    /** See DragHandle::onDrag. */
+    void setOnDrag (const std::function<juce::File (const juce::File&)>&);
     void refresh();
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -179,8 +127,6 @@ private:
     juce::String name;
     const juce::Path* icon = nullptr; // rows without a player
     juce::TextButton muteButton{ "M" }, soloButton{ "S" };
-    void updateMidiText();
-    bool transposed = false;
     SegmentBar volume;
     DragHandle drag, midi{ icons::pianoKeys() };
 };

@@ -3,6 +3,7 @@
 
 #include <BinaryData.h>
 #include <algorithm>
+#include <cmath>
 
 namespace juststem::ui
 {
@@ -37,6 +38,12 @@ juce::Font font (Weight w, float size, float tracking)
     return juce::Font (juce::FontOptions (typeface (w)).withHeight (size).withKerningFactor (tracking));
 }
 
+const juce::String& dot()
+{
+    static const auto s = juce::String::fromUTF8 ("  \xc2\xb7  ");
+    return s;
+}
+
 // ---------------------------------------------------------------------------- painting helpers
 void paintBackground (juce::Graphics& g, juce::Rectangle<int> area)
 {
@@ -56,6 +63,44 @@ void paintBackground (juce::Graphics& g, juce::Rectangle<int> area)
                                              r.getY(), juce::Colours::white.withAlpha (0.0f),
                                              r.getX() + r.getWidth() * 0.4f, r.getBottom(), false));
     g.fillPath (sheen);
+}
+
+void paintPanel (juce::Graphics& g, juce::Rectangle<int> area, float radius)
+{
+    const auto r = area.toFloat();
+    g.setColour (BasePalette::panelFill);
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (BasePalette::panelBorder);
+    g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+}
+
+void paintTabsBox (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    const auto pill = area.toFloat().reduced (0.5f);
+    g.setColour (juce::Colours::black.withAlpha (0.24f));
+    g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+    g.setColour (BasePalette::panelBorder.withMultipliedAlpha (1.6f));
+    g.drawRoundedRectangle (pill, pill.getHeight() * 0.5f, 1.0f);
+}
+
+static juce::Font wordmarkFont (Weight w) { return font (w, 23.0f, 0.01f); }
+
+juce::Rectangle<int> wordmarkBounds (const juce::String& name, juce::Rectangle<int> row, int centreX)
+{
+    const float width = juce::GlyphArrangement::getStringWidth (wordmarkFont (Weight::Light), "just") +
+                        juce::GlyphArrangement::getStringWidth (wordmarkFont (Weight::SemiBold), name);
+    return juce::Rectangle<int> ((int) std::ceil (width) + 4, row.getHeight()).withCentre ({ centreX, row.getCentreY() });
+}
+
+void paintWordmark (juce::Graphics& g, const juce::String& name, juce::Rectangle<int> bounds, std::optional<int> baseline)
+{
+    const auto light = wordmarkFont (Weight::Light), bold = wordmarkFont (Weight::SemiBold);
+    const int x = bounds.getX() + 2, y = baseline.value_or (baselineFor (bold, bounds));
+    g.setColour (BasePalette::text.withAlpha (0.88f));
+    g.setFont (light);
+    g.drawSingleLineText ("just", x, y);
+    g.setFont (bold);
+    g.drawSingleLineText (name, x + juce::roundToInt (juce::GlyphArrangement::getStringWidth (light, "just")), y);
 }
 
 void drawIcon (juce::Graphics& g, const juce::Path& icon, juce::Rectangle<float> area, juce::Colour colour)

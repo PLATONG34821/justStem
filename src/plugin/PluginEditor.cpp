@@ -10,16 +10,6 @@ namespace
 {
 constexpr int windowW = 900, windowH = 620, margin = 28, gaugeSize = 204;
 
-// The "justStem" wordmark (light "just", bold "Stem") and the song title share the top bar's baseline.
-juce::Font wordmarkLight() { return font (Weight::Light, 23.0f, 0.01f); }
-juce::Font wordmarkBold() { return font (Weight::SemiBold, 23.0f, 0.01f); }
-int wordmarkWidth()
-{
-    return (int) std::ceil (juce::GlyphArrangement::getStringWidth (wordmarkLight(), "just") +
-                            juce::GlyphArrangement::getStringWidth (wordmarkBold(), "Stem"));
-}
-int topBaseline (juce::Rectangle<int> row) { return baselineFor (SongTitle::textFont(), row); }
-
 /** A readout: small caption, big light value, one dim line under it, each on the matching line of the
     gauge beside it (`lines` in editor coordinates). */
 void paintReadout (juce::Graphics& g, juce::Rectangle<int> r, Gauge::Lines lines, const juce::String& caption,
@@ -112,7 +102,7 @@ justStemEditor::justStemEditor (justStemProcessor& p) : AudioProcessorEditor (&p
     addChildComponent (cancelButton);
     copyLogButton.setName ("Copy log");
     copyLogButton.setTooltip ("Copy the log to the clipboard");
-    copyLogButton.onClick = [this] { copyLog(); };
+    copyLogButton.onClick = [this] { copyToClipboard (proc.jobLog().joinIntoString ("\n"), copyLogButton); };
     addChildComponent (copyLogButton);
 
     addAndMakeVisible (gauge);
@@ -121,6 +111,8 @@ justStemEditor::justStemEditor (justStemProcessor& p) : AudioProcessorEditor (&p
         addChildComponent (rows.add (new StemRow (proc.player(), i, text::stemLabel (stemOrder[(size_t) i]))));
     addChildComponent (rows.add (new StemRow ("Full mix", icons::note())));
     addChildComponent (rows.add (new StemRow ("Instrumental", icons::layers())));
+    for (auto* row : rows)
+        row->setOnDrag ([this] (const juce::File& f) { return proc.transposedFiles().keep (f); });
     revealButton.onClick = [this]
     {
         if (auto s = proc.getSong()) s->folder.revealToUser();
@@ -176,10 +168,14 @@ justStemEditor::justStemEditor (justStemProcessor& p) : AudioProcessorEditor (&p
     };
     transposeDown.onClick = [this] { proc.setTranspose (proc.getTranspose() - 1); };
     transposeUp.onClick = [this] { proc.setTranspose (proc.getTranspose() + 1); };
-    transposeDown.setTooltip ("Transpose the chords and the preview down a semitone");
-    transposeUp.setTooltip ("Transpose the chords and the preview up a semitone");
+    const juce::String whatMoves = " a semitone: the preview, the chords, and what you drag or save (not the drums)";
+    transposeDown.setTooltip ("Transpose down" + whatMoves);
+    transposeUp.setTooltip ("Transpose up" + whatMoves);
     copyButton.setTooltip ("Copy the chord chart as text");
-    copyButton.onClick = [this] { copyChords(); };
+    copyButton.onClick = [this]
+    {
+        if (auto song = proc.getSong()) copyToClipboard (ChordView::chartText (*song, proc.getTranspose()), copyButton);
+    };
     for (auto* c : std::initializer_list<juce::Component*>{ &stemsTab, &chordsTab, &chordView, &transposeDown,
                                                             &transposeUp, &copyButton })
         addChildComponent (c);
@@ -209,9 +205,7 @@ void justStemEditor::resized()
 
     // Top bar: song title (or the link box) on the left, "justStem" centred over the gauge, buttons on the right.
     auto top = r.removeFromTop (40);
-    topRow = top;
-    wordmarkArea =
-        juce::Rectangle<int> (wordmarkWidth() + 4, top.getHeight()).withCentre ({ getWidth() / 2, top.getCentreY() });
+    wordmarkArea = wordmarkBounds ("Stem", top, getWidth() / 2);
     storageButton.setBounds (top.removeFromRight (40));
     top.removeFromRight (10);
     if (updateButton.isVisible())
@@ -340,18 +334,8 @@ void justStemEditor::paint (juce::Graphics& g)
     const bool busy = proc.isBusy();
     const auto song = visibleSong();
 
-    // "justStem", on the song title's baseline (see SongTitle).
-    const int baseline = topBaseline (topRow);
     if (!wordmarkArea.isEmpty())
-    {
-        const int x = wordmarkArea.getX() + 2;
-        g.setColour (Palette::text.withAlpha (0.85f));
-        g.setFont (wordmarkLight());
-        g.drawSingleLineText ("just", x, baseline);
-        g.setFont (wordmarkBold());
-        g.drawSingleLineText (
-            "Stem", x + juce::roundToInt (juce::GlyphArrangement::getStringWidth (wordmarkLight(), "just")), baseline);
-    }
+        paintWordmark (g, "Stem", wordmarkArea, baselineFor (SongTitle::textFont(), wordmarkArea)); // like the title
     // An error, in red in the free space above TEMPO (while working, progress is on the gauge and in the log).
     if (!busy && proc.lastError().isNotEmpty())
     {
@@ -379,15 +363,17 @@ void justStemEditor::paint (juce::Graphics& g)
         // short, or no beat).
         if (a.tempo.bpm > 0)
             paintReadout (g, tempoArea, lines, "TEMPO", text::bpm (a.tempo.bpm) + " BPM",
-                          "half " + text::bpm (a.tempo.bpm / 2) + juce::String::fromUTF8 ("  \xc2\xb7  ") + "double " +
-                              text::bpm (a.tempo.bpm * 2),
+                          "half " + text::bpm (a.tempo.bpm / 2) + dot() + "double " + text::bpm (a.tempo.bpm * 2),
                           juce::Justification::centredLeft, true);
         else
             paintReadout (g, tempoArea, lines, "TEMPO", "--", "not found", juce::Justification::centredLeft, false);
+        auto loudDetail = a.loudness.truePeakDb
+                              ? juce::String (*a.loudness.truePeakDb, 1) + " dBTP"
+                              : "peak " + juce::String (a.loudness.samplePeakDb, 1) + " dBFS";
+        if (a.loudness.loudnessRangeLu)
+            loudDetail += dot() + juce::String (*a.loudness.loudnessRangeLu, 1) + " LU LRA";
         paintReadout (g, loudArea, lines, "LOUDNESS", juce::String (a.loudness.integratedLufs, 1) + " LUFS",
-                      "peak " + juce::String (a.loudness.samplePeakDb > 0 ? "+" : "") +
-                          juce::String (a.loudness.samplePeakDb, 1) + " dBFS",
-                      juce::Justification::centredRight, true);
+                      loudDetail, juce::Justification::centredRight, true);
     }
     else
     {
@@ -395,17 +381,10 @@ void justStemEditor::paint (juce::Graphics& g)
         paintReadout (g, loudArea, lines, "LOUDNESS", "--", "", juce::Justification::centredRight, false);
     }
 
-    if (rows[numStems]->isVisible())
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.035f));
-        g.fillRoundedRectangle (mixesBox.toFloat(), 10.0f);
-        g.setColour (Palette::panelBorder);
-        g.drawRoundedRectangle (mixesBox.toFloat().reduced (0.5f), 10.0f, 1.0f);
-    }
+    if (rows[numStems]->isVisible()) paintPanel (g, mixesBox, 10.0f);
 
     // The lower area shows the stems, or the processing log while working (and after an error).
-    const auto log = proc.jobLog();
-    const bool showLog = busy || (song == nullptr && !log.isEmpty());
+    const bool showLog = logShown();
     g.setColour (Palette::dim);
     g.setFont (capsFont());
     if (!stemsTab.isVisible())
@@ -415,39 +394,28 @@ void justStemEditor::paint (juce::Graphics& g)
             g.drawText (showLog ? "LOG" : "STEMS", stemsHeader, juce::Justification::centredLeft, false);
     }
     else
-    {
-        const auto pill = tabsArea.toFloat().reduced (0.5f);
-        g.setColour (juce::Colours::black.withAlpha (0.22f));
-        g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-        g.setColour (Palette::panelBorder.withMultipliedAlpha (1.6f));
-        g.drawRoundedRectangle (pill, pill.getHeight() * 0.5f, 1.0f);
-    }
+        paintTabsBox (g, tabsArea);
     if (transposeUp.isVisible())
     {
         const int t = proc.getTranspose();
         g.setColour (t != 0 ? Palette::text : Palette::dim);
         g.setFont (font (Weight::Regular, 13.0f));
-        g.drawText ("Transpose " + juce::String (t > 0 ? "+" : "") + juce::String (t), transposeArea,
-                    juce::Justification::centred, false);
+        g.drawText ("Transpose " + text::withSign (t), transposeArea, juce::Justification::centred, false);
     }
 
     if (showLog)
     {
         // Newest line at the bottom unless scrolled up; the current step brightest.
-        constexpr int lineH = 19;
-        auto area = stemsArea.reduced (0, 8);
-        const int fit = std::max (1, area.getHeight() / lineH);
-        const int maxScroll = std::max (0, log.size() - fit);
-        const int scroll = std::clamp (logScroll, 0, maxScroll);
-        const int first = maxScroll - scroll;
-        const int end = std::min (log.size(), first + fit);
+        const auto log = proc.jobLog();
+        const int maxScroll = maxLogScroll (log.size());
+        const int first = maxScroll - std::clamp (logScroll, 0, maxScroll);
+        auto area = logArea();
         g.setFont (font (Weight::Regular, 12.5f));
-        auto y = area.getY();
-        for (int i = first; i < end; ++i, y += lineH)
+        for (int i = first; i < log.size() && area.getHeight() >= logLineH; ++i)
         {
             const bool last = i == log.size() - 1;
             g.setColour (log[i].contains ("Error:") ? Palette::bad : last ? Palette::text : Palette::dim);
-            g.drawText (log[i], area.getX(), y, area.getWidth(), lineH, juce::Justification::centredLeft, true);
+            g.drawText (log[i], area.removeFromTop (logLineH), juce::Justification::centredLeft, true);
         }
     }
     else if (song == nullptr)
@@ -493,9 +461,8 @@ void justStemEditor::refreshAll()
     midiToggle.setEnabled (!busy);
     midiToggle.setToggleState (proc.getMidi(), juce::dontSendNotification);
     refreshPasteButton(); // Paste and Choose file
-    const bool showLog = busy || (song == nullptr && !proc.jobLog().isEmpty());
     cancelButton.setVisible (busy);
-    copyLogButton.setVisible (showLog);
+    copyLogButton.setVisible (logShown());
     saveAllButton.setVisible (song != nullptr && !chordsShown);
     revealButton.setVisible (song != nullptr && !chordsShown);
     stemsTab.setVisible (song != nullptr);
@@ -506,11 +473,9 @@ void justStemEditor::refreshAll()
         b->setVisible (song != nullptr);
     copyButton.setVisible (song != nullptr && chordsShown);
     const int t = proc.getTranspose();
-    saveAllButton.setButtonText (t == 0 ? juce::String()
-                                        : juce::String (t > 0 ? "+" : "") +
-                                              juce::String (t)); // icon only, plus the shift when transposed
+    saveAllButton.setButtonText (t == 0 ? juce::String() : text::withSign (t)); // just the icon at the song's own key
     saveAllButton.setTooltip (t == 0 ? "Save all the stems to a folder as WAVs"
-                                     : "Save all the stems pitch-shifted to the transposed key");
+                                     : "Save all the stems pitch-shifted to the transposed key (drums unshifted)");
     chordView.setVisible (song != nullptr && chordsShown);
     chordView.setTranspose (proc.getTranspose());
     resized(); // the top bar and the stems header depend on what's visible
@@ -528,8 +493,13 @@ void justStemEditor::refreshAll()
         const auto& a = song->analysis;
         tempoText.setTitle (a.tempo.bpm > 0 ? "Tempo: " + text::bpm (a.tempo.bpm) + " BPM"
                                             : juce::String ("Tempo: not found"));
-        loudText.setTitle ("Loudness: " + juce::String (a.loudness.integratedLufs, 1) + " LUFS, peak " +
-                           juce::String (a.loudness.samplePeakDb, 1) + " dBFS");
+        auto loudTitle = "Loudness: " + juce::String (a.loudness.integratedLufs, 1) + " LUFS, sample peak " +
+                         juce::String (a.loudness.samplePeakDb, 1) + " dBFS";
+        if (a.loudness.truePeakDb)
+            loudTitle += ", true peak " + juce::String (*a.loudness.truePeakDb, 1) + " dBTP";
+        if (a.loudness.loudnessRangeLu)
+            loudTitle += ", loudness range " + juce::String (*a.loudness.loudnessRangeLu, 1) + " LU";
+        loudText.setTitle (loudTitle);
     }
     else
     {
@@ -541,27 +511,37 @@ void justStemEditor::refreshAll()
     {
         shownSong = song;
         songTitle.setSong (song);
-        for (int i = 0; i < numStems; ++i)
-            rows[i]->setFile (song->stemFile (stemOrder[(size_t) i]));
-        rows[numStems]->setFile (song->fullMixFile());
-        rows[numStems + 1]->setFile (song->instrumentalFile());
         chordView.setSong (song);
     }
+    // While transposed, the rows drag the pitch-shifted files, which are made in the background.
+    auto& shifted = proc.transposedFiles();
+    shifted.request (proc.getSong(), t); // also while a new song is split: cancelling brings this one back
     if (song != nullptr)
     {
-        // MIDI handles while MIDI is on, or when the song has MIDI from before; none otherwise.
-        const bool songHasMidi = std::any_of (midiStems.begin(), midiStems.end(), [&] (const MidiStem& m)
-                                              { return song->midiFile (m.stem).existsAsFile(); });
-        for (const auto& m : midiStems)
+        const auto note = [&] (bool drums) -> juce::String
         {
-            const auto i = (int) (std::find (stemOrder.begin(), stemOrder.end(), m.stem) - stemOrder.begin());
-            rows[i]->setMidiFile (song->midiFile (m.stem), proc.getMidi() || songHasMidi);
+            if (t == 0) return {};
+            if (shifted.isReady())
+                return drums ? juce::String ("drums keep their pitch") : "transposed " + text::withSign (t);
+            return shifted.error().isEmpty() ? juce::String ("preparing the transposed files...")
+                                             : "the transposed files couldn't be made: " + shifted.error();
+        };
+        // MIDI handles while MIDI is on, or when the song has MIDI from before; none otherwise.
+        const auto hasMidi = [&] (const MidiStem& m) { return song->midiFile (m.stem).existsAsFile(); };
+        const bool showMidi = proc.getMidi() || std::any_of (midiStems.begin(), midiStems.end(), hasMidi);
+        for (int i = 0; i < numStems; ++i)
+        {
+            const auto stem = stemOrder[(size_t) i];
+            rows[i]->setFile (t == 0 ? song->stemFile (stem) : shifted.stemFile (stem), note (stem == Stem::Drums));
+            for (const auto& m : midiStems)
+                if (m.stem == stem)
+                    rows[i]->setMidiFile (t == 0 ? song->midiFile (stem) : shifted.midiFile (stem), showMidi,
+                                          hasMidi (m) ? note (false) : juce::String());
         }
-    }
-    for (auto* row : rows)
-    {
-        row->setTransposed (t != 0);
-        row->refresh();
+        rows[numStems]->setFile (t == 0 ? song->fullMixFile() : shifted.fullMixFile(), note (false));
+        rows[numStems + 1]->setFile (t == 0 ? song->instrumentalFile() : shifted.instrumentalFile(), note (false));
+        for (auto* row : rows)
+            row->refresh();
     }
     updateGauge();
     updatePlayerBar();
@@ -722,6 +702,17 @@ void justStemEditor::showInput (bool show)
     if (show) linkBox.grabKeyboardFocus();
 }
 
+// ============================================================================ log
+bool justStemEditor::logShown() const
+{
+    return proc.isBusy() || (proc.getSong() == nullptr && !proc.jobLog().isEmpty());
+}
+
+int justStemEditor::maxLogScroll (int lines) const
+{
+    return std::max (0, lines - std::max (1, logArea().getHeight() / logLineH));
+}
+
 // ============================================================================ storage
 void justStemEditor::showStorage()
 {
@@ -734,8 +725,7 @@ void justStemEditor::showStorage()
         [this] { return proc.isBusy(); }, &justStemProcessor::songsInUse, &justStemProcessor::anyBusy);
     storagePanel->about = juce::String ("justStem ") + JUSTSTEM_VERSION;
     if (proc.wrapperType != juce::AudioProcessor::wrapperType_Undefined) // tools/uitest: no format
-        storagePanel->about << juce::String::fromUTF8 ("  \xc2\xb7  ")
-                            << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType);
+        storagePanel->about << dot() << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType);
     storagePanel->onClose = [this]
     {
         juce::MessageManager::callAsync (
@@ -781,25 +771,20 @@ bool justStemEditor::keyPressed (const juce::KeyPress& key)
 
 void justStemEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    const auto log = proc.jobLog();
-    const bool showLog = proc.isBusy() || (visibleSong() == nullptr && !log.isEmpty());
-    if (!showLog || !stemsArea.contains (e.getEventRelativeTo (this).getPosition())) return;
+    if (!logShown() || !stemsArea.contains (e.getEventRelativeTo (this).getPosition())) return;
     if (std::abs (wheel.deltaY) <= std::abs (wheel.deltaX) || wheel.deltaY == 0.0f) return;
-    constexpr int lineH = 19;
-    const int fit = std::max (1, stemsArea.reduced (0, 8).getHeight() / lineH);
-    const int maxScroll = std::max (0, log.size() - fit);
     int steps = 0;
     if (wheel.isSmooth)
     {
         logWheelPx += wheel.deltaY * 256.0f;
-        steps = (int) (logWheelPx / (float) lineH);
-        logWheelPx -= (float) (steps * lineH);
+        steps = (int) (logWheelPx / (float) logLineH);
+        logWheelPx -= (float) (steps * logLineH);
     }
     else
     {
         steps = wheel.deltaY > 0.0f ? 3 : -3;
     }
-    const int next = std::clamp (logScroll + steps, 0, maxScroll);
+    const int next = std::clamp (logScroll + steps, 0, maxLogScroll (proc.jobLog().size()));
     if (next != logScroll)
     {
         logScroll = next;
@@ -814,39 +799,20 @@ void justStemEditor::showChords (bool show)
     refreshAll();
 }
 
-void justStemEditor::copyChords()
+void justStemEditor::copyToClipboard (const juce::String& text, PillButton& button)
 {
-    auto song = proc.getSong();
-    if (song == nullptr) return;
-    juce::SystemClipboard::copyTextToClipboard (ChordView::chartText (*song, proc.getTranspose()));
-    copyButton.setButtonText ("Copied");
-    resized();
+    juce::SystemClipboard::copyTextToClipboard (text);
+    // The button says so for a moment.
+    const auto label = [this, &button] (const juce::String& t)
+    {
+        button.setButtonText (t);
+        resized();
+    };
+    label ("Copied");
     juce::Timer::callAfterDelay (1500,
-                                 [safe = juce::Component::SafePointer<justStemEditor> (this)]
+                                 [safe = juce::Component::SafePointer<justStemEditor> (this), label]
                                  {
-                                     if (safe != nullptr)
-                                     {
-                                         safe->copyButton.setButtonText ({});
-                                         safe->resized();
-                                     }
-                                 });
-}
-
-void justStemEditor::copyLog()
-{
-    const auto log = proc.jobLog();
-    if (log.isEmpty()) return;
-    juce::SystemClipboard::copyTextToClipboard (log.joinIntoString ("\n"));
-    copyLogButton.setButtonText ("Copied");
-    resized();
-    juce::Timer::callAfterDelay (1500,
-                                 [safe = juce::Component::SafePointer<justStemEditor> (this)]
-                                 {
-                                     if (safe != nullptr)
-                                     {
-                                         safe->copyLogButton.setButtonText ({});
-                                         safe->resized();
-                                     }
+                                     if (safe != nullptr) label ({});
                                  });
 }
 

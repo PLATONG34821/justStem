@@ -42,8 +42,8 @@ inline constexpr ModelSpec fast{ "htdemucs_6s_opt.onnx",
                                  true,
                                  35.0 };
 /** HQ: BS-RoFormer SW 6-stem, built by scripts/prepare_roformer_onnx.py. Downloaded on first HQ use
-        (or bundled when JUSTSTEM_BUNDLE_MODELS=ALL). fp16 maths (fast on GPUs, ~1.7x slower on the CPU fallback).
-        STFT: 2048-point, hop 512, periodic Hann window, centred (reflect padding). */
+    (or bundled when JUSTSTEM_BUNDLE_MODELS=ALL). fp16 maths (fast on GPUs, ~1.7x slower on the CPU fallback).
+    STFT: 2048-point, hop 512, periodic Hann window, centred (reflect padding). */
 inline constexpr ModelSpec hq{ "bs_roformer_sw_6stem_opt.onnx",
                                "BS-RoFormer",
                                ModelInput::Spectrogram,
@@ -82,8 +82,7 @@ public:
         @param cacheDir   where CoreML may keep its compiled models (speeds up later loads). Each model
                           gets its own subfolder, see coremlCacheFolder(). macOS only: ignored elsewhere,
                           and empty for no cache. */
-    Separator (std::string modelPath, std::string cacheDir);
-    ~Separator();
+    Separator (std::string modelPath, const std::string& cacheDir);
 
     /** Blocking. Call from a background thread. Throws std::runtime_error on failure.
         Set `cancel` to stop early (throws std::runtime_error("cancelled")). */
@@ -98,7 +97,7 @@ public:
     static std::string coremlCacheFolder (const std::string& modelPath, const std::string& cacheDir);
 
     /** This model's CoreML cache folder (see coremlCacheFolder), or empty when there is none. */
-    const std::string& cacheFolder() const;
+    const std::string& cacheFolder() const { return modelCache; }
 
     Backend backend() const { return currentBackend; }
 
@@ -106,8 +105,9 @@ public:
     float overlap = 0.25f;
 
 private:
-    struct Impl;
-    std::unique_ptr<Impl> impl;
+    const std::string modelPath;
+    const ModelSpec& spec;
+    std::string modelCache;
     Backend currentBackend = Backend::CPU;
 };
 

@@ -20,6 +20,9 @@ inline juce::String stemLabel (Stem s)
     return n.substring (0, 1).toUpperCase() + n.substring (1);
 }
 
+/** A number of semitones or cents with its sign: "+3", "-2", "0". */
+inline juce::String withSign (int value) { return (value > 0 ? "+" : "") + juce::String (value); }
+
 /** A tempo: "120" or "92.5". */
 inline juce::String bpm (double value)
 {

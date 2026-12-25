@@ -12,6 +12,9 @@
 
 namespace juststem
 {
+/** The mixes' file names (without the extension), beside the stems' (stemName). */
+inline constexpr auto instrumentalName = "instrumental", fullMixName = "full mix";
+
 /** A split song: its stems (in memory and as FLACs in `folder`) and its analysis.
     Immutable once published, so the audio thread can read it without locks. */
 struct SongResult
@@ -27,9 +30,9 @@ struct SongResult
     bool isHQ() const { return model == text::from (model::hq.name); }
 
     /** The stem's FLAC, or its WAV in a song saved before stems were FLAC. */
-    juce::File stemFile (Stem s) const { return savedFile (juce::String (std::string (stemName (s)))); }
-    juce::File instrumentalFile() const { return savedFile ("instrumental"); } // everything except vocals
-    juce::File fullMixFile() const { return savedFile ("full mix"); }          // every stem together: the whole song
+    juce::File stemFile (Stem s) const { return savedFile (text::from (stemName (s))); }
+    juce::File instrumentalFile() const { return savedFile (instrumentalName); } // everything except vocals
+    juce::File fullMixFile() const { return savedFile (fullMixName); }           // every stem together: the whole song
     juce::File infoFile() const { return folder.getChildFile ("info.json"); }
     /** The stem's notes (midiStems only; missing when the stem was almost silent, or the song was
         split before justStem made MIDI). */
@@ -58,18 +61,19 @@ juce::File findSavedSong (const juce::String& audioHash, const juce::String& mod
     Throws std::runtime_error. */
 void saveSong (const SongResult& song);
 
-/** Write the stems, the instrumental and the full mix into `dir` (created) as 24-bit WAVs, and the MIDI files. `progress` gets 0..1 and returns false
-    to cancel. Returns false if cancelled. Throws std::runtime_error. */
+/** Write the stems, the instrumental and the full mix into `dir` (created) as 24-bit WAVs, and the MIDI
+    files. `progress` gets 0..1 and returns false to cancel. Returns false if cancelled. Throws
+    std::runtime_error. */
 bool copyStems (const SongResult& song, const juce::File& dir, const std::function<bool (double)>& progress);
 
-/** Write the stems, the instrumental and the full mix pitch-shifted by `semitones` (same names, same length),
-    and the MIDI files moved by as much, into `dir`. `progress` gets 0..1 and returns false to cancel. Returns false if cancelled.
-    Throws std::runtime_error. */
+/** Like copyStems, pitch-shifted by `semitones` (same names, same length), with the MIDI moved by as much.
+    The drums stay unshifted. All the files are lowered together if one would go over full scale
+    (fitUnderFullScale), so the drums only match the other stems when they come from the same folder. */
 bool saveTransposedStems (const SongResult& song, int semitones, const juce::File& dir,
                           const std::function<bool (double)>& progress);
 
-/** Write (or rewrite) song.folder/info.json: title, analysis, beats and chords. */
-void saveInfo (const SongResult& song);
+/** Write (or rewrite) song.folder/info.json: title, analysis, beats and chords. False if it couldn't. */
+bool saveInfo (const SongResult& song);
 
 /** Reload a song written by saveSong (e.g. when a DAW project is reopened). Songs saved before
     chord detection existed come back with no chord segments. Stems edited since (a different
