@@ -36,8 +36,7 @@ constexpr juce::int64 maxDecodedSamples = 500'000'000;
 DecodedAudio readWithJuce (const juce::File& file, double maxSeconds)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats().createReaderFor (file));
-    if (reader == nullptr)
-        return decodeMp3 (file, maxSeconds);
+    if (reader == nullptr) return decodeMp3 (file, maxSeconds); // an MP3, or nothing we can read (its error says so)
     if (!std::isfinite (reader->sampleRate) || reader->sampleRate <= 0 || reader->lengthInSamples <= 0 ||
         reader->numChannels == 0)
         throw std::runtime_error ("The audio file is empty");
@@ -47,20 +46,34 @@ DecodedAudio readWithJuce (const juce::File& file, double maxSeconds)
         reader->lengthInSamples > maxDecodedSamples)
         throw songTooLong (maxSeconds);
 
+    // Stereo keeps L/R; mono is copied to both. Only the first two channels are kept, so only those are
+    // read (a long 5.1 file would fill GBs), straight into the result.
     const int n = (int) reader->lengthInSamples;
-    const int ch = (int) reader->numChannels;
-    // Only the first two channels are kept, so only those are read (a long 5.1 file would fill GBs).
-    juce::AudioBuffer<float> buf (std::clamp (ch, 1, 2), n);
-    reader->read (&buf, 0, n, 0, true, ch > 1);
-
-    // Stereo keeps L/R; mono is copied to both; more channels: the first two.
+    const bool stereo = reader->numChannels > 1;
     DecodedAudio out;
     out.sampleRate = reader->sampleRate;
-    const float* l = buf.getReadPointer (0);
-    const float* r = buf.getReadPointer (ch > 1 ? 1 : 0);
-    out.left.assign (l, l + n);
-    out.right.assign (r, r + n);
+    out.left.resize ((size_t) n);
+    if (stereo) out.right.resize ((size_t) n);
+    float* channels[]{ out.left.data(), out.right.data() };
+    juce::AudioBuffer<float> buf (channels, stereo ? 2 : 1, n);
+    reader->read (&buf, 0, n, 0, true, stereo);
+    if (!stereo) out.right = out.left;
     return out;
+}
+
+std::runtime_error cantWrite (const juce::File& file)
+{
+    return std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
+}
+
+void writeMidiFile (const juce::File& file, const juce::MidiFile& midi)
+{
+    juce::TemporaryFile temp (file);
+    {
+        juce::FileOutputStream out (temp.getFile());
+        if (!out.openedOk() || !midi.writeTo (out) || (out.flush(), out.getStatus().failed())) throw cantWrite (file);
+    }
+    if (!temp.overwriteTargetFileWithTemporary()) throw cantWrite (file);
 }
 } // namespace
 
@@ -83,27 +96,20 @@ juce::String describeAudioFile (const juce::File& file)
                           : reader->numChannels == 2 ? juce::String ("stereo")
                                                      : juce::String (reader->numChannels) + " channels";
     auto text = reader->getFormatName().upToFirstOccurrenceOf (" ", false, false) + ", " + rateText + ", " + channels;
-    if (!reader->usesFloatingPointData && reader->bitsPerSample > 0 && !file.hasFileExtension ("mp3;ogg"))
+    if (!reader->usesFloatingPointData && reader->bitsPerSample > 0)
         text << ", " << (int) reader->bitsPerSample << "-bit";
     return text;
 }
 
 StereoAudio loadAudioFile (const juce::File& file, double maxSeconds)
 {
+    // Both decoders have checked the sample rate and the length.
     auto decoded = isMp4File (file) ? decodeM4a (file, maxSeconds) : readWithJuce (file, maxSeconds);
-    if (!std::isfinite (decoded.sampleRate) || decoded.sampleRate <= 0 || decoded.left.empty())
-        throw std::runtime_error ("The audio file is empty");
-    if (decoded.sampleRate < minAudioSampleRate || decoded.sampleRate > maxAudioSampleRate)
-        throw std::runtime_error ("Unsupported sample rate in \"" + file.getFileName().toStdString() + "\"");
-    if ((double) decoded.left.size() / decoded.sampleRate > maxSeconds ||
-        decoded.left.size() > (std::size_t) maxDecodedSamples)
-        throw songTooLong (maxSeconds);
 
     // 32-bit float bounces can carry NaN/Inf samples, which would poison resampling, FFTs and scaling.
-    for (float& v : decoded.left)
-        if (!std::isfinite (v)) v = 0.0f;
-    for (float& v : decoded.right)
-        if (!std::isfinite (v)) v = 0.0f;
+    for (auto* channel : { &decoded.left, &decoded.right })
+        for (float& v : *channel)
+            if (!std::isfinite (v)) v = 0.0f;
 
     const int inRate = (int) std::lround (decoded.sampleRate);
     if (inRate != sampleRate) resampleStereo (decoded.left, decoded.right, inRate, sampleRate);
@@ -116,13 +122,12 @@ bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSamp
     juce::WavAudioFormat format;
     juce::TemporaryFile temp (file);
     std::unique_ptr<juce::OutputStream> stream (temp.getFile().createOutputStream());
-    if (stream == nullptr) throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
+    if (stream == nullptr) throw cantWrite (file);
     auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions{}
                                                       .withSampleRate (sampleRate)
                                                       .withNumChannels (2)
                                                       .withBitsPerSample (bitsPerSample));
-    if (writer == nullptr)
-        throw std::runtime_error ("Can't create a " + format.getFormatName().toStdString() + " writer");
+    if (writer == nullptr) throw cantWrite (file);
     constexpr std::size_t chunk = 65536;
     const std::size_t total = std::min (audio.left.size(), audio.right.size());
     for (std::size_t done = 0; done < total; done += chunk)
@@ -134,12 +139,10 @@ bool writeWav (const juce::File& file, const StereoAudio& audio, int bitsPerSamp
         }
         const int n = (int) std::min (chunk, total - done);
         const float* channels[]{ audio.left.data() + done, audio.right.data() + done };
-        if (!writer->writeFromFloatArrays (channels, 2, n))
-            throw std::runtime_error ("Error while writing " + file.getFullPathName().toStdString());
+        if (!writer->writeFromFloatArrays (channels, 2, n)) throw cantWrite (file);
     }
     writer.reset();
-    if (!temp.overwriteTargetFileWithTemporary())
-        throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
+    if (!temp.overwriteTargetFileWithTemporary()) throw cantWrite (file);
     return true;
 }
 
@@ -150,14 +153,14 @@ void writeFlac (const juce::File& file, const StereoAudio& audio, int bitsPerSam
         FLAC__stream_encoder_new(), FLAC__stream_encoder_delete);
     const auto count = std::min (audio.left.size(), audio.right.size());
     const auto bits = std::min (bitsPerSample, 24);
-    const auto fail = [&] { throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString()); };
+    const auto fail = [&] { throw cantWrite (file); };
     auto* enc = encoder.get();
-    if (!enc || !FLAC__stream_encoder_set_channels (enc, 2)
-        || !FLAC__stream_encoder_set_sample_rate (enc, sampleRate)
-        || !FLAC__stream_encoder_set_bits_per_sample (enc, bits)
-        || !FLAC__stream_encoder_set_compression_level (enc, 5)
-        || !FLAC__stream_encoder_set_loose_mid_side_stereo (enc, true)
-        || !FLAC__stream_encoder_set_total_samples_estimate (enc, count))
+    if (!enc || !FLAC__stream_encoder_set_channels (enc, 2) ||
+        !FLAC__stream_encoder_set_sample_rate (enc, sampleRate) ||
+        !FLAC__stream_encoder_set_bits_per_sample (enc, (unsigned) bits) ||
+        !FLAC__stream_encoder_set_compression_level (enc, 5) ||
+        !FLAC__stream_encoder_set_loose_mid_side_stereo (enc, true) ||
+        !FLAC__stream_encoder_set_total_samples_estimate (enc, count))
         fail();
 
     // Keep small writes single-threaded; cap per-stem workers for long sessions.
@@ -191,24 +194,6 @@ void writeFlac (const juce::File& file, const StereoAudio& audio, int bitsPerSam
     if (!FLAC__stream_encoder_finish (enc) || !temp.overwriteTargetFileWithTemporary())
         fail();
 }
-} // namespace juststem
-
-namespace juststem
-{
-namespace
-{
-void writeMidiFile (const juce::File& file, const juce::MidiFile& midi)
-{
-    juce::TemporaryFile temp (file);
-    {
-        juce::FileOutputStream out (temp.getFile());
-        if (!out.openedOk() || !midi.writeTo (out) || (out.flush(), out.getStatus().failed()))
-            throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
-    }
-    if (!temp.overwriteTargetFileWithTemporary())
-        throw std::runtime_error ("Can't write " + file.getFullPathName().toStdString());
-}
-} // namespace
 
 void writeMidi (const juce::File& file, const Transcription& notes, double bpm, const juce::String& trackName,
                 int program)

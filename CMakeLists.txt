@@ -71,6 +71,7 @@ add_library(juststem_core STATIC
     src/core/Analysis.cpp
     src/core/Chords.cpp
     src/core/Dsp.cpp
+    src/core/OrtRuntime.cpp
     src/core/PitchShift.cpp
     src/core/Resampler.cpp
     src/core/Transcriber.cpp

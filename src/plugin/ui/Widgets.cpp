@@ -10,9 +10,6 @@ namespace
 {
 constexpr float pi = juce::MathConstants<float>::pi;
 
-/** "+3" or "-2". */
-juce::String keyShift (int semitones) { return juce::String (semitones > 0 ? "+" : "") + juce::String (semitones); }
-
 /** Angles for a 270° gauge: from 225° (bottom-left) clockwise to 135° (bottom-right). */
 constexpr float gaugeStart = -0.75f * pi, gaugeEnd = 0.75f * pi;
 
@@ -284,7 +281,9 @@ void DragHandle::mouseDrag (const juce::MouseEvent& e)
     // drops straight away and gives the DAW the file twice (seen in Waveform).
     if (!mouseButtonReallyDown()) return;
     dragging = true;
-    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+    const auto given = onDrag ? onDrag (file) : file;
+    if (given.existsAsFile())
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ given.getFullPathName() }, false, this);
 }
 
 // ============================================================================ stem row
@@ -323,42 +322,38 @@ StemRow::StemRow (juce::String n, const juce::Path& i) : name (std::move (n)), i
     addAndMakeVisible (drag);
 }
 
-void StemRow::setMidiFile (const juce::File& f, bool canHaveMidi)
+namespace
+{
+juce::String inBrackets (const juce::String& note) { return note.isEmpty() ? note : " (" + note + ")"; }
+} // namespace
+
+void StemRow::setFile (const juce::File& f, const juce::String& note)
+{
+    drag.setFile (f);
+    drag.setTooltip ("Drag onto a track in your DAW" + inBrackets (note));
+    drag.setTitle ("Drag " + name + " onto a track" + inBrackets (note));
+}
+
+void StemRow::setMidiFile (const juce::File& f, bool canHaveMidi, const juce::String& note)
 {
     midi.setFile (f);
     midi.setVisible (canHaveMidi);
-    updateMidiText();
-}
-
-void StemRow::updateMidiText()
-{
-    if (semitones != 0 && !transposedReady)
+    if (f.existsAsFile() || note.isNotEmpty())
     {
-        midi.setTooltip ("Preparing the transposed notes (MIDI)...");
-        midi.setTitle ("Preparing " + name + " MIDI");
-        return;
+        midi.setTooltip ("Drag the notes (MIDI) onto a track in your DAW" + inBrackets (note));
+        midi.setTitle ("Drag " + name + " MIDI onto a track" + inBrackets (note));
     }
-    if (!midi.getFile().existsAsFile())
+    else
     {
         midi.setTooltip ("No MIDI for this stem (it's almost silent, or MIDI was off when the song was split)");
         midi.setTitle ("No MIDI for " + name);
-        return;
     }
-    juce::String note;
-    if (semitones != 0) note = transposedReady ? " (transposed " + keyShift (semitones) + ")" : " (preparing the transposed notes...)";
-    midi.setTooltip ("Drag the notes (MIDI) onto a track in your DAW" + note);
-    midi.setTitle ("Drag " + name + " MIDI onto a track" + note);
 }
 
-void StemRow::setTransposed (int shift, bool ready)
+void StemRow::setOnDrag (const std::function<juce::File (const juce::File&)>& onDrag)
 {
-    semitones = shift;
-    transposedReady = ready;
-    juce::String note;
-    if (shift != 0) note = ready ? " (transposed " + keyShift (shift) + ")" : " (preparing the transposed file...)";
-    drag.setTooltip ("Drag onto a track in your DAW" + note);
-    drag.setTitle ("Drag " + name + " onto a track" + note);
-    updateMidiText();
+    drag.onDrag = onDrag;
+    midi.onDrag = onDrag;
 }
 
 void StemRow::refresh()

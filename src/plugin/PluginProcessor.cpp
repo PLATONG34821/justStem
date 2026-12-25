@@ -41,24 +41,23 @@ juce::File justStemProcessor::defaultModelFile (std::string_view fileName)
 juce::File justStemProcessor::bundledModelFile() { return defaultModelFile (model::fast.fileName); }
 
 justStemProcessor::justStemProcessor()
-    : AudioProcessor (BusesProperties()
-                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      fastModelFile (defaultModelFile (model::fast.fileName)), hqModelFile (defaultModelFile (model::hq.fileName)),
-      midiModelFile (defaultModelFile (model::midiModelFile)), allowModelDownload (true)
+    : justStemProcessor (defaultModelFile (model::fast.fileName), defaultModelFile (model::hq.fileName),
+                         defaultModelFile (model::midiModelFile), true)
 {
-    const juce::ScopedLock sl (instancesLock);
-    instances.add (this);
-    stemPlayer.onSettingChanged = [this] { notifyHostStateChanged(); };
 }
 
 justStemProcessor::justStemProcessor (juce::File fastModel)
+    : justStemProcessor (fastModel, fastModel.getSiblingFile (text::from (model::hq.fileName)),
+                         fastModel.getSiblingFile (text::from (model::midiModelFile)), false)
+{
+}
+
+justStemProcessor::justStemProcessor (juce::File fastModel, juce::File hqModel, juce::File midiModel, bool download)
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      fastModelFile (std::move (fastModel)),
-      hqModelFile (fastModelFile.getSiblingFile (text::from (model::hq.fileName))),
-      midiModelFile (fastModelFile.getSiblingFile (text::from (model::midiModelFile))), allowModelDownload (false)
+      fastModelFile (std::move (fastModel)), hqModelFile (std::move (hqModel)), midiModelFile (std::move (midiModel)),
+      allowModelDownload (download)
 {
     const juce::ScopedLock sl (instancesLock);
     instances.add (this);
@@ -267,7 +266,7 @@ void justStemProcessor::setStateInformation (const void* data, int size)
         ++restoringState;
         const juce::ScopeGuard restoring{ [this] { --restoringState; } };
         stemPlayer.setFollowHost (wrapperType != wrapperType_Standalone && (bool) state["followHost"]);
-        transpose = juce::jlimit (-11, 11, (int) state["transpose"]);
+        transpose = clampTranspose ((int) state["transpose"]);
         stemPlayer.setTranspose (transpose);
         hq = (bool) state["hq"];
         midi = (bool) state["midi"];

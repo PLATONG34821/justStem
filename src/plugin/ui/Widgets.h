@@ -140,6 +140,8 @@ public:
         repaint();
     }
     const juce::File& getFile() const { return file; }
+    /** Called with the file as a drag starts; returns the file to give the DAW instead (none: no drag). */
+    std::function<juce::File (const juce::File&)> onDrag;
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { dragging = false; }
     void mouseDrag (const juce::MouseEvent&) override;
@@ -164,14 +166,16 @@ public:
     /** Full mix / Instrumental row: no player controls, just drag. */
     StemRow (juce::String name, const juce::Path& icon);
 
-    void setFile (const juce::File& f) { drag.setFile (f); }
+    /** The row's audio file. `note` goes in the handle's tooltip, e.g. "transposed +3", or why there's no
+        file to drag yet. */
+    void setFile (const juce::File&, const juce::String& note);
     /** The stem's MIDI file, for a stem that can have one (midiStems): its handle drags the file, or
         shows crossed out while there's none (an almost silent stem, a failed one, or a song split
-        before justStem made MIDI). Other stems have no MIDI handle. */
-    void setMidiFile (const juce::File& f, bool canHaveMidi);
-    /** How the row's files relate to the key: `semitones` 0 = the song's own files; otherwise the files are
-        the transposed ones, which aren't there yet while `ready` is false. */
-    void setTransposed (int semitones, bool ready);
+        before justStem made MIDI). Other stems have no MIDI handle. `note` as in setFile, empty when
+        the stem has no MIDI. */
+    void setMidiFile (const juce::File&, bool canHaveMidi, const juce::String& note);
+    /** See DragHandle::onDrag. */
+    void setOnDrag (const std::function<juce::File (const juce::File&)>&);
     void refresh();
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -182,9 +186,6 @@ private:
     juce::String name;
     const juce::Path* icon = nullptr; // rows without a player
     juce::TextButton muteButton{ "M" }, soloButton{ "S" };
-    void updateMidiText();
-    int semitones = 0;
-    bool transposedReady = true;
     SegmentBar volume;
     DragHandle drag, midi{ icons::pianoKeys() };
 };

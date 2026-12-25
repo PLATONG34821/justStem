@@ -101,7 +101,9 @@ Intel Macs are not supported. Tried justStem in another DAW or OS? Share how it 
   when **MIDI** is turned on, the stems still split without MIDI.
 - **Drag-to-DAW follows Transpose:** With **Transpose** on, the drag handles hand your DAW
   pitch-shifted WAVs and shifted MIDI (made in the background; the handles wait with a "preparing"
-  tooltip until they're ready). Drums stay in the original key. **Save all** exports the same files to a folder.
+  tooltip until they're ready). Drums keep their pitch. The files you drag stay in the song's folder, in
+  `transposed (+2)` for example, as your project plays them from there. **Save all** exports the same
+  files to a folder.
 - **YouTube helpers:** Pasting a YouTube link automatically downloads `yt-dlp` and `Deno` on first
   use and verifies their SHA-256 checksums before fetching audio.
 

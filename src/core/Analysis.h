@@ -65,5 +65,4 @@ SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness);
 /** The chords alone (as analyzeSong finds them), for a known tempo and key: from the separated stems
     (guitar + piano + other, bass, drums), or from the mix when `stems` is empty. */
 ChordResult detectSongChords (const StereoAudio& mix, const StemMap& stems, float bpm, const KeyResult& key);
-
 } // namespace juststem

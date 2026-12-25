@@ -81,21 +81,39 @@ public:
     bool getSolo (int stem) const { return solo[(size_t) stem]; }
 
 private:
+    /** Stems mixed together at 44.1 kHz and resampled to hostRate. */
+    struct Bus
+    {
+        std::vector<float> mixL, mixR; // 44.1 kHz scratch
+        juce::LagrangeInterpolator interpL, interpR;
+        juce::AudioBuffer<float> out;
+
+        void prepare (int mixSize, int maxBlock);
+        /** Mixes `numSamples` into `out`; returns how many 44.1 kHz samples that used up. */
+        int resample (double ratio, int numSamples);
+        void reset();
+    };
+
     float targetGain (int stem) const;
-    void resetInterps();
-    /** Audio thread: mixes and resamples `numSamples` (<= preparedBlock) into `out`. When `split` is true
-        the vocals go to `vocalsOut` (their own shifter, keeping formants) and the drums to `drumsOut`
-        (no shifter at all), and `out` holds the other stems. */
+    /** Audio thread: the gains jump to where they're heading (nothing is heard yet, so nothing clicks). */
+    void snapGains();
+    /** Audio thread: the next sample read is `pos`, with nothing left over from before. */
+    void moveTo (juce::int64 pos);
+    /** Audio thread: mixes and resamples `numSamples` (<= preparedBlock) into `main`. When `split` is true
+        the vocals go to `vocals` (their own shifter, keeping formants) and the drums to `drums` (no
+        shifter at all), and `main` holds the other stems. */
     void fillResampled (int numSamples, bool split);
-    /** Audio thread: pushes `drumsOut` through the shifter-matched delay line, adding the delayed
-        drums onto `out` when `addToOut` is true. */
-    void pushDrumDelay (int numSamples, bool addToOut);
-    /** Audio thread: renders `numSamples` (<= preparedBlock) at hostRate into `out`, including pitch shift. */
+    /** Audio thread: `main` and `vocals` through their pitch shifters, into `shifted` and `vocalsShifted`. */
+    void shiftBuses (int numSamples);
+    /** Audio thread: pushes `drums` through the shifter-matched delay line, adding the delayed
+        drums onto `main` when `addToMain` is true. */
+    void pushDrumDelay (int numSamples, bool addToMain);
+    /** Audio thread: renders `numSamples` (<= preparedBlock) at hostRate into `main.out`, including pitch shift. */
     void renderBlock (int numSamples);
     /** Audio thread: captures a ~4 ms fade-out from the current stream so stops and seeks don't click. */
     void captureFade();
-    /** Audio thread: fills the pitch shifter's pipeline from `targetPos` so playback starts there with no gap. */
-    void primeShifter (juce::int64 targetPos);
+    /** Audio thread: fills the pitch shifters' pipeline from `targetPos` so playback starts there with no gap. */
+    void primeShifters (juce::int64 targetPos);
     /** Audio thread: mixes, resamples and shifts `numSamples` (<= preparedBlock) into `buffer` at
         `start`. False once the song has ended. */
     bool render (juce::AudioBuffer<float>& buffer, int start, int numSamples, bool follow);
@@ -108,23 +126,20 @@ private:
     std::atomic<bool> playing{ false }, followHost{ false };
     std::atomic<double> seekRequest{ -1 };
     std::atomic<juce::int64> position{ 0 }, length{ 0 };
-    std::atomic<juce::int64> readAhead{ 0 }; // 44.1 kHz samples; the shifter's delay while it's on
+    std::atomic<juce::int64> readAhead{ 0 }; // 44.1 kHz samples; the shifters' delay while they're on
     std::atomic<int> transpose{ 0 };
     PitchShifter shifter, vocalShifter; // the same preset, so the same latency; vocalShifter keeps formants
-    int shiftedBy = 0; // audio thread: the transpose the shifter is set to
+    int shiftedBy = 0;                  // audio thread: the transpose the shifters are set to
     bool wasActive = false, primed = false;
     std::array<std::atomic<float>, numStems> volume;
     std::array<std::atomic<bool>, numStems> mute, solo;
     std::array<float, numStems> currentGain{};
 
-    std::vector<float> mixL, mixR;             // 44.1 kHz scratch
-    std::vector<float> drumsMixL, drumsMixR; // 44.1 kHz scratch for unshifted drums while transposed
-    std::vector<float> vocalsMixL, vocalsMixR; // 44.1 kHz scratch for the vocals while transposed
-    std::vector<float> drumDelayL, drumDelayR; // hostRate circular delay matching shifter.latency()
+    Bus main, drums, vocals; // every stem in `main`, unless transposed (see fillResampled)
+    juce::AudioBuffer<float> shifted, vocalsShifted;
+    std::vector<float> drumDelayL, drumDelayR; // hostRate circular delay matching the shifters' latency
     int drumDelayPos = 0;
     std::vector<float> fadeL, fadeR; // ~4 ms de-click tail at hostRate
     int fadePos = 0, fadeLen = 0;
-    juce::LagrangeInterpolator interpL, interpR, drumInterpL, drumInterpR, vocalInterpL, vocalInterpR;
-    juce::AudioBuffer<float> out, shifted, drumsOut, vocalsOut, vocalsShifted;
 };
 } // namespace juststem

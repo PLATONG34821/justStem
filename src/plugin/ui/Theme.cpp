@@ -11,6 +11,15 @@ juce::Colour Palette::forStem (int i)
     return i >= 0 && i < 6 ? c[i] : Palette::dim;
 }
 
+void paintOverlay (juce::Graphics& g, juce::Rectangle<int> card)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.6f));
+    g.setColour (overlayColour());
+    g.fillRoundedRectangle (card.toFloat(), overlayRadius);
+    g.setColour (Palette::panelBorder);
+    g.drawRoundedRectangle (card.toFloat().reduced (0.5f), overlayRadius, 1.0f);
+}
+
 // ---------------------------------------------------------------------------- icons (0..1 box)
 namespace icons
 {

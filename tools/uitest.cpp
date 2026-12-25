@@ -39,19 +39,38 @@ static double renderRms (justStemProcessor& p, int blocks)
     return std::sqrt (sum / (2.0 * blocks));
 }
 
-/** Render `blocks` blocks of 512 at the prepared rate; returns the left channel. */
-static std::vector<float> render (justStemProcessor& p, int blocks)
+/** `blocks` blocks of 512 samples that `process` fills; returns the left channel. */
+static std::vector<float> render (int blocks, const std::function<void (juce::AudioBuffer<float>&)>& process)
 {
     juce::AudioBuffer<float> buf (2, 512);
-    juce::MidiBuffer midi;
     std::vector<float> out;
     for (int b = 0; b < blocks; ++b)
     {
         buf.clear();
-        p.processBlock (buf, midi);
+        process (buf);
         out.insert (out.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
     }
     return out;
+}
+
+static std::vector<float> render (justStemProcessor& p, int blocks)
+{
+    juce::MidiBuffer midi;
+    return render (blocks, [&] (juce::AudioBuffer<float>& buf) { p.processBlock (buf, midi); });
+}
+
+static std::vector<float> render (juststem::StemPlayer& p, int blocks)
+{
+    return render (blocks, [&] (juce::AudioBuffer<float>& buf) { p.process (buf, -1.0); });
+}
+
+/** The RMS of x[from .. to). */
+static double rms (const std::vector<float>& x, std::size_t from, std::size_t to)
+{
+    double sum = 0.0;
+    for (std::size_t i = from; i < to; ++i)
+        sum += (double) x[i] * x[i];
+    return std::sqrt (sum / (double) std::max<std::size_t> (1, to - from));
 }
 
 static void runOfflineRegressionChecks()
@@ -223,55 +242,36 @@ static void runOfflineRegressionChecks()
                     return rate / (double) lag;
             return 0.0;
         };
-        auto rmsSlice = [] (const std::vector<float>& x, std::size_t a, std::size_t b)
-        {
-            double e = 0.0;
-            for (std::size_t i = a; i < b; ++i)
-                e += (double) x[i] * x[i];
-            return std::sqrt (e / (double) std::max<std::size_t> (1, b - a));
-        };
 
         juststem::StemPlayer p;
         p.prepare (48000.0, 512);
         p.setSong (drumSong);
         p.setTranspose (12);
-        auto renderVec = [&] (int blocks)
-        {
-            juce::AudioBuffer<float> buf (2, 512);
-            std::vector<float> y;
-            for (int b = 0; b < blocks; ++b)
-            {
-                buf.clear();
-                p.process (buf, -1.0);
-                y.insert (y.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
-            }
-            return y;
-        };
 
         p.setSolo (1, true); // Drums
         p.setPlaying (true);
-        const auto drumStart = renderVec (8); // ~85 ms
+        const auto drumStart = render (p, 8); // ~85 ms
         p.seek (0.6);
-        const auto drumMid = renderVec (48); // ~512 ms
+        const auto drumMid = render (p, 48); // ~512 ms
         p.seek (1.85);
-        const auto drumEnd = renderVec (20); // past 2.00 s
+        const auto drumEnd = render (p, 20); // past 2.00 s
         const double d200 = toneAmp (drumMid, 4800, drumMid.size(), 200.0, 48000.0);
         const double d400 = toneAmp (drumMid, 4800, drumMid.size(), 400.0, 48000.0);
         check (d200 > 0.08 && d400 < d200 * 0.1,
                "StemPlayer keeps drums unshifted when transposed (200 Hz=" + juce::String (d200, 3) +
                    ", 400 Hz=" + juce::String (d400, 3) + ")");
-        check (rmsSlice (drumStart, 0, 3360) > 0.05 && rmsSlice (drumEnd, 3840, 7200) > 0.05 && !p.isPlaying(),
+        check (rms (drumStart, 0, 3360) > 0.05 && rms (drumEnd, 3840, 7200) > 0.05 && !p.isPlaying(),
                "StemPlayer keeps unshifted drums aligned at start and end edges");
 
         p.setSolo (1, false);
         p.setSolo (0, true); // Vocals
         p.seek (0.6);
         p.setPlaying (true);
-        const auto vocMid = renderVec (48);
+        const auto vocMid = render (p, 48);
         const double vPitch = pitchOf (vocMid, 4800, 12000, 48000.0);
-        check (rmsSlice (vocMid, 4800, vocMid.size()) > 0.05 && std::abs (vPitch - 440.0) < 12.0,
-               "StemPlayer still pitch-shifts vocals when transposed +12 (220 Hz voice -> " +
-                   juce::String (vPitch, 1) + " Hz)");
+        check (rms (vocMid, 4800, vocMid.size()) > 0.05 && std::abs (vPitch - 440.0) < 12.0,
+               "StemPlayer still pitch-shifts vocals when transposed +12 (220 Hz voice -> " + juce::String (vPitch, 1) +
+                   " Hz)");
 
         const auto exportDir = root.getChildFile ("transposed-drum-check");
         exportDir.deleteRecursively();
@@ -289,30 +289,67 @@ static void runOfflineRegressionChecks()
                "saveTransposedStems keeps drums.wav identical while pitch-shifting vocals.wav (voice -> " +
                    juce::String (ePitch, 1) + " Hz)");
 
-        // Drag and drop gets real transposed files, made in the background, and loses them at key 0.
+        // Drag and drop gets real transposed files, made in the background. A dragged one is never deleted.
         const auto dragFolder = root.getChildFile ("drag-song");
-        dragFolder.deleteRecursively();
+        const auto cache = dragFolder.getChildFile (".transposed (+12)"),
+                   kept = dragFolder.getChildFile ("transposed (+12)");
         dragFolder.createDirectory();
         drumSong->folder = dragFolder;
         {
+            using juststem::Stem;
+            const auto settled = [] (juststem::TransposedFiles& f)
+            { pumpUntil ([&f] { return !f.isPreparing(); }, 60000); };
             juststem::TransposedFiles files ([] {});
             files.request (drumSong, 12);
-            const bool preparingFirst = files.isPreparing() && !files.isReady() && files.stemFile (juststem::Stem::Vocals) == juce::File();
-            pumpUntil ([&] { return files.isReady(); }, 60000);
-            const auto vocalsFile = files.stemFile (juststem::Stem::Vocals);
-            const auto dragVocals = juststem::loadAudioFile (vocalsFile);
-            const double dragPitch = pitchOf (dragVocals.left, (std::size_t) (juststem::sampleRate * 0.5), 22050,
-                                              (double) juststem::sampleRate);
-            check (preparingFirst && files.isReady() && !files.isPreparing() && std::abs (dragPitch - 440.0) < 12.0 &&
-                       files.instrumentalFile().existsAsFile() && files.fullMixFile().existsAsFile(),
+            const bool preparingFirst =
+                files.isPreparing() && !files.isReady() && files.stemFile (Stem::Vocals) == juce::File();
+            settled (files);
+            const auto vocalsFile = files.stemFile (Stem::Vocals);
+            const auto vocals = juststem::loadAudioFile (vocalsFile);
+            const double dragPitch =
+                pitchOf (vocals.left, (std::size_t) (juststem::sampleRate * 0.5), 22050, (double) juststem::sampleRate);
+            check (preparingFirst && files.isReady() && files.error().isEmpty() &&
+                       std::abs (dragPitch - 440.0) < 12.0 && vocalsFile.getParentDirectory() == cache &&
+                       files.stemFile (Stem::Drums).existsAsFile() && files.instrumentalFile().existsAsFile() &&
+                       files.fullMixFile().existsAsFile(),
                    "TransposedFiles makes the pitch-shifted files for drag and drop in the background");
+
+            {
+                juststem::TransposedFiles other ([] {}); // a justStem on another track, with the same song and key
+                other.request (drumSong, 12);
+                check (!other.isPreparing() && other.isReady(), "another justStem at the same key uses the same files");
+                files.request (drumSong, 3);
+                files.request (drumSong, 0); // before +3 is made: it's never written
+                check (!files.isReady() && other.isReady() && vocalsFile.existsAsFile(),
+                       "one justStem changing its key leaves another's files alone");
+
+                const auto dragged = other.keep (vocalsFile);
+                check (dragged == kept.getChildFile ("vocals.wav") && dragged.existsAsFile() && !vocalsFile.exists() &&
+                           other.isReady() && other.stemFile (Stem::Vocals) == dragged &&
+                           other.keep (dragged) == dragged,
+                       "a dragged file moves to the song's \"transposed (+12)\" folder");
+            }
+            check (!cache.exists() && kept.getNumberOfChildFiles (juce::File::findFiles) == 1,
+                   "only the dragged file stays once no justStem uses them");
+            files.request (drumSong, 12);
+            settled (files);
+            check (files.isReady() && files.stemFile (Stem::Vocals).getParentDirectory() == kept &&
+                       files.stemFile (Stem::Drums).getParentDirectory() == cache,
+                   "back at that key, the other files are made again");
             files.request (drumSong, 0);
-            check (!files.isReady() && !dragFolder.getChildFile ("transposed (+12)").exists(),
-                   "TransposedFiles removes them when the key goes back to 0");
+            check (!cache.exists() && kept.getChildFile ("vocals.wav").existsAsFile(),
+                   "TransposedFiles cleans up at key 0, all but the dragged file");
+
+            dragFolder.deleteRecursively();
             files.request (drumSong, 5);
-            files.request (drumSong, 0); // changed before it renders: no files, and the dtor cancels cleanly
+            settled (files);
+            const auto error = files.error();
+            files.request (drumSong, 5); // the window asks again at every change
+            check (error.isNotEmpty() && !files.isReady() && !files.isPreparing() && !dragFolder.exists(),
+                   "TransposedFiles gives up on a deleted song (" + error + ")");
+            files.request (drumSong, 6); // still waiting to start: the destructor cancels it cleanly
         }
-        dragFolder.deleteRecursively();
+        check (!dragFolder.exists(), "a cancelled TransposedFiles leaves nothing behind");
     }
 
     // 3. SongJob::abandon stress + off-thread justStemProcessor destruction during active SongJob.
@@ -569,22 +606,23 @@ int main (int argc, char** argv)
         {
             for (auto* child : c.getChildren())
             {
-                if (auto* d = dynamic_cast<juststem::ui::DragHandle*> (child))
+                if (auto* d = dynamic_cast<juststem::ui::DragHandle*> (child); d != nullptr && d->isVisible())
                 {
                     if (firstHandle == nullptr) firstHandle = d;
                     ++handles;
-                    named += d->getTitle().startsWith ("Drag ") || d->getTitle().startsWith ("No MIDI for ") ? 1 : 0;
-                    const bool isMidi = d->getTitle().contains (" MIDI ") || d->getTitle().startsWith ("No MIDI");
-                    midiShown += isMidi && d->isVisible() ? 1 : 0;
-                    midiDraggable += isMidi && d->isVisible() && d->getTitle().startsWith ("Drag ") ? 1 : 0;
+                    const bool draggable = d->getTitle().startsWith ("Drag "),
+                               noMidi = d->getTitle().startsWith ("No MIDI for ");
+                    named += draggable || noMidi ? 1 : 0;
+                    midiShown += noMidi || d->getTitle().contains (" MIDI ") ? 1 : 0;
+                    midiDraggable += draggable && d->getTitle().contains (" MIDI ") ? 1 : 0;
                 }
                 walk (*child);
             }
         };
         walk (*editor);
-        // 8 for the audio (6 stems + 2 mixes), and a MIDI one on each stem row: shown on the 4 stems that can
-        // have MIDI, draggable when the stem has it (crossed out when not).
-        check (handles == 14 && named == 14,
+        // One for each audio file (6 stems + 2 mixes), and a MIDI one on the stems that can have MIDI,
+        // draggable when the stem has it (crossed out when not).
+        check (handles == juststem::numStems + 2 + (int) juststem::midiStems.size() && named == handles,
                juce::String (named) + " of " + juce::String (handles) + " drag handles named for screen readers");
         int midiFiles = 0;
         for (auto stem : juststem::stemOrder)
@@ -843,18 +881,21 @@ int main (int argc, char** argv)
                         if (d->getTitle().startsWith ("Drag Vocals ")) vocalsHandle = d;
                         if (d->getTitle().startsWith ("Drag Drums ")) drumsHandle = d;
                     }
-        check (vocalsHandle != nullptr && vocalsHandle->getTooltip().contains ("transposed"),
-               "pitched stem drag handle says it is the transposed file (or being prepared) when transposed");
-        check (drumsHandle != nullptr && !drumsHandle->getTooltip().contains ("transposed") &&
-                   drumsHandle->getFile().existsAsFile(),
-               "drums drag handle stays plain, on the song's own file, when transposed");
-        // The transposed files are made in the background; the handle then drags them.
+        check (vocalsHandle != nullptr && vocalsHandle->getTooltip().contains ("transposed") &&
+                   drumsHandle != nullptr && drumsHandle->getTooltip().contains ("transposed"),
+               "the drag handles say the transposed files are being prepared");
+        // The transposed files are made in the background; the handles then drag them.
         pumpUntil ([&] { return proc->transposedFiles().isReady(); }, 120000);
         pumpMs (300);
-        check (vocalsHandle != nullptr && vocalsHandle->getFile().existsAsFile() &&
-                   vocalsHandle->getFile().getParentDirectory() == s->folder.getChildFile ("transposed (+2)") &&
-                   vocalsHandle->getFile().hasFileExtension ("wav") && vocalsHandle->getTooltip().contains ("+2"),
+        const auto cache = s->folder.getChildFile (".transposed (+2)");
+        check (vocalsHandle != nullptr && vocalsHandle->getFile() == cache.getChildFile ("vocals.wav") &&
+                   vocalsHandle->getFile().existsAsFile() && vocalsHandle->getTooltip().contains ("+2"),
                "pitched stem drag handle drags the transposed WAV once it is made");
+        // Both lowered by as much, when the mix would clip: the song's own drums wouldn't match the others.
+        check (drumsHandle != nullptr && drumsHandle->getFile() == cache.getChildFile ("drums.wav") &&
+                   drumsHandle->getFile().existsAsFile() &&
+                   drumsHandle->getTooltip().contains ("drums keep their pitch"),
+               "drums drag handle drags the drums at the transposed stems' level, and says they keep their pitch");
     }
     const auto chart = juststem::ui::ChordView::chartText (*s, 2);
     check (chart.contains ("transposed +2") && chart.contains ("| "), "chord chart text for the clipboard");
@@ -901,10 +942,7 @@ int main (int argc, char** argv)
                 bestLag = lag;
             }
         }
-        double rmsShifted = 0;
-        for (std::size_t i = shiftedAudio.size() / 4; i < shiftedAudio.size(); ++i)
-            rmsShifted += (double) shiftedAudio[i] * shiftedAudio[i];
-        rmsShifted = std::sqrt (rmsShifted / (double) (shiftedAudio.size() * 3 / 4));
+        const double rmsShifted = rms (shiftedAudio, shiftedAudio.size() / 4, shiftedAudio.size());
         check (std::abs (bestLag) <= 1,
                "shifted preview in time with the original (" + juce::String (bestLag * 10) + " ms)");
         check (rmsShifted > 0.05, "shifted preview plays (RMS " + juce::String (rmsShifted, 3) + ")");
@@ -942,34 +980,15 @@ int main (int argc, char** argv)
             edgePlayer.prepare (48000, 512);
             edgePlayer.setSong (edgeSong);
             edgePlayer.setTranspose (2);
-            auto renderVec = [&] (int blocks)
-            {
-                juce::AudioBuffer<float> buf (2, 512);
-                std::vector<float> y;
-                for (int b = 0; b < blocks; ++b)
-                {
-                    buf.clear();
-                    edgePlayer.process (buf, -1.0);
-                    y.insert (y.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
-                }
-                return y;
-            };
-            auto rmsSlice = [] (const std::vector<float>& x, std::size_t a, std::size_t b)
-            {
-                double e = 0;
-                for (std::size_t i = a; i < b; ++i)
-                    e += (double) x[i] * x[i];
-                return std::sqrt (e / (double) std::max<std::size_t> (1, b - a));
-            };
             edgePlayer.setPlaying (true);
-            const auto atStart = renderVec (8); // ~85 ms
+            const auto atStart = render (edgePlayer, 8); // ~85 ms
             edgePlayer.seek (0.0);
-            const auto afterSeek = renderVec (8);
+            const auto afterSeek = render (edgePlayer, 8);
             edgePlayer.seek (1.85);
-            const auto atEnd = renderVec (20); // past 2.00 s (~213 ms)
-            check (rmsSlice (atStart, 0, 3360) > 0.05 && rmsSlice (afterSeek, 0, 3360) > 0.05,
+            const auto atEnd = render (edgePlayer, 20); // past 2.00 s (~213 ms)
+            check (rms (atStart, 0, 3360) > 0.05 && rms (afterSeek, 0, 3360) > 0.05,
                    "transposed preview plays the first 70 ms at start and after seek");
-            check (rmsSlice (atEnd, 3840, 7200) > 0.05 && !edgePlayer.isPlaying(),
+            check (rms (atEnd, 3840, 7200) > 0.05 && !edgePlayer.isPlaying(),
                    "transposed preview flushes the final 70 ms before stopping");
         }
 

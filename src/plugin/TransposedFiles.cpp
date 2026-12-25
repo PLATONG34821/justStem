@@ -1,20 +1,62 @@
 #include "TransposedFiles.h"
 
+#include "../core/Transcriber.h"
+
 #include <juce_events/juce_events.h>
 
+#include <algorithm>
 #include <chrono>
+#include <new>
+#include <stdexcept>
 
 namespace juststem
 {
 namespace
 {
-constexpr auto prefix = "transposed (";
+constexpr auto cachePrefix = ".transposed (", tmpMark = ".tmp-";
 
-juce::String keyName (int semitones) { return juce::String (semitones > 0 ? "+" : "") + juce::String (semitones); }
+juce::String wav (const juce::String& name) { return name + ".wav"; }
+juce::String wav (Stem s) { return juce::String (stemWavName (s)); }
+juce::String mid (Stem s) { return juce::String (stemMidiName (s)); }
 
-bool complete (const juce::File& dir)
+/** The caches that some justStem in this process uses (each once per justStem), so that none deletes
+    another's. Also held while a finished cache is put in place, or an unused one deleted. */
+std::mutex cachesLock;
+std::vector<juce::File>& cachesInUse()
 {
-    return dir.getChildFile ("instrumental.wav").existsAsFile() && dir.getChildFile ("full mix.wav").existsAsFile();
+    static std::vector<juce::File> caches;
+    return caches;
+}
+
+bool isInUse (const juce::File& cache)
+{
+    const auto& caches = cachesInUse();
+    return std::find (caches.begin(), caches.end(), cache) != caches.end();
+}
+
+/** Deletes what is left of earlier keys (after a crash, or from another process). */
+void removeUnusedCaches (const juce::File& songFolder)
+{
+    const auto anHourAgo = juce::Time::getCurrentTime() - juce::RelativeTime::hours (1);
+    for (const auto& dir : songFolder.findChildFiles (juce::File::findDirectories, false,
+                                                      juce::String (cachePrefix) + "*", juce::File::FollowSymlinks::no))
+    {
+        // One that is still being made cleans up after itself.
+        const bool beingMade = dir.getFileName().contains (tmpMark) && dir.getLastModificationTime() > anHourAgo;
+        if (!beingMade && !isInUse (dir) && !dir.isSymbolicLink()) dir.deleteRecursively();
+    }
+}
+
+/** Every file of the transposed song is in `kept` or in `cache`: the MIDI of just the stems that have it. */
+bool hasEveryFile (const juce::File& kept, const juce::File& cache)
+{
+    const auto has = [&] (const juce::String& name)
+    { return kept.getChildFile (name).existsAsFile() || cache.getChildFile (name).existsAsFile(); };
+    const auto song = cache.getParentDirectory();
+    return has (wav (instrumentalName)) && has (wav (fullMixName)) &&
+           std::all_of (stemOrder.begin(), stemOrder.end(), [&] (Stem s) { return has (wav (s)); }) &&
+           std::all_of (midiStems.begin(), midiStems.end(), [&] (const MidiStem& m)
+                        { return has (mid (m.stem)) || !song.getChildFile (mid (m.stem)).existsAsFile(); });
 }
 } // namespace
 
@@ -29,149 +71,144 @@ TransposedFiles::~TransposedFiles()
         const std::lock_guard<std::mutex> lock (shared->mutex);
         shared->owner = nullptr;
     }
-    cancelAll();
-    reap (true);
-}
-
-juce::File TransposedFiles::dirFor (const SongResult& song, int semitones)
-{
-    return song.folder.getChildFile (juce::String (prefix) + keyName (semitones) + ")");
-}
-
-void TransposedFiles::removeAll (const juce::File& songFolder, const juce::File& except)
-{
-    for (const auto& entry : juce::RangedDirectoryIterator (songFolder, false, juce::String (prefix) + "*",
-                                                           juce::File::findDirectories, juce::File::FollowSymlinks::no))
-    {
-        const auto dir = entry.getFile();
-        // The finished folders only ("... (+3)"); a running job's is "... (+3).tmp-<n>" and cleans up itself.
-        if (dir != except && dir.getFileName().endsWith (")") && !dir.isSymbolicLink()) dir.deleteRecursively();
-    }
-}
-
-void TransposedFiles::cancelAll()
-{
-    for (auto& job : jobs)
-        job->cancel = true;
-}
-
-void TransposedFiles::reap (bool all)
-{
-    for (auto it = jobs.begin(); it != jobs.end();)
-    {
-        if (all || (*it)->finished)
-        {
-            if ((*it)->thread.joinable()) (*it)->thread.join();
-            it = jobs.erase (it);
-        }
-        else
-            ++it;
-    }
-}
-
-juce::File TransposedFiles::stemFile (Stem s) const
-{
-    return isReady() ? readyDir.getChildFile (juce::String (stemWavName (s))) : juce::File();
-}
-juce::File TransposedFiles::instrumentalFile() const
-{
-    return isReady() ? readyDir.getChildFile ("instrumental.wav") : juce::File();
-}
-juce::File TransposedFiles::fullMixFile() const
-{
-    return isReady() ? readyDir.getChildFile ("full mix.wav") : juce::File();
-}
-juce::File TransposedFiles::midiFile (Stem s) const
-{
-    return isReady() ? readyDir.getChildFile (juce::String (stemMidiName (s))) : juce::File();
-}
-
-void TransposedFiles::finish (std::uint64_t id, const juce::File& dir, const juce::File& songFolder, bool ok)
-{
-    if (id != currentId) return; // a newer request replaced this one
-    preparing = false;
-    if (ok)
-    {
-        readyDir = dir;
-        removeAll (songFolder, dir);
-    }
-    if (changed) changed();
+    cancelJobs();
+    joinJobs (true);
+    releaseCache();
 }
 
 void TransposedFiles::request (SongResultPtr song, int semitones)
 {
     const auto folder = song != nullptr ? song->folder : juce::File();
-    if (folder == requestedFolder && semitones == requestedSemitones && (preparing || isReady())) return;
-    const bool wasActive = preparing || isReady();
-    const auto previousFolder = requestedFolder;
-    requestedFolder = folder;
-    requestedSemitones = semitones;
-    cancelAll();
-    reap (false);
+    const bool wanted = folder != juce::File() && semitones != 0;
+    const auto keyFolder = "transposed (" + text::withSign (semitones) + ")";
+    const auto newKept = wanted ? folder.getChildFile (keyFolder) : juce::File();
+    if (folder == songFolder && newKept == kept && (!wanted || preparing || problem.isNotEmpty() || isReady())) return;
+
+    cancelJobs();
+    joinJobs (false);
+    releaseCache();
     ++currentId;
     preparing = false;
-    readyDir = juce::File();
-
-    if (song == nullptr || folder == juce::File() || semitones == 0)
+    problem.clear();
+    songFolder = folder;
+    kept = newKept;
+    cache = wanted ? folder.getChildFile ("." + keyFolder) : juce::File();
+    if (folder != juce::File())
     {
-        // Back at the original key (or another song): nothing is kept for the old one.
-        for (const auto& f : { previousFolder, folder })
-            if (f != juce::File() && f.isDirectory()) removeAll (f);
-        if (wasActive && changed) changed();
-        return;
+        const std::lock_guard<std::mutex> lock (cachesLock);
+        if (wanted) cachesInUse().push_back (cache);
+        removeUnusedCaches (folder);
     }
+    if (wanted && !isReady()) startJob (std::move (song), semitones);
+}
 
-    const auto dir = dirFor (*song, semitones);
-    if (complete (dir))
-    {
-        readyDir = dir;
-        removeAll (folder, dir);
-        if (changed) changed();
-        return;
-    }
-
+void TransposedFiles::startJob (SongResultPtr song, int semitones)
+{
     preparing = true;
     auto job = std::make_unique<Job>();
-    auto* raw = job.get();
-    const auto id = currentId;
-    auto sh = shared;
     job->thread = std::thread (
-        [raw, sh, jobSong = std::move (song), semitones, dir, id]
+        [&cancel = job->cancel, &done = job->finished, sh = shared, id = currentId, source = std::move (song),
+         semitones, keptDir = kept, cacheDir = cache]
         {
-            const auto tmp = dir.getSiblingFile (dir.getFileName() + ".tmp-" + juce::String ((juce::int64) id));
-            bool ok = false;
-            // Pause first: stepping through keys only renders the one it stops on.
-            for (int i = 0; i < 10 && !raw->cancel; ++i)
+            // Pause first: stepping through keys only makes the files for the one it stops on.
+            for (int i = 0; i < 10 && !cancel; ++i)
                 std::this_thread::sleep_for (std::chrono::milliseconds (50));
-            if (!raw->cancel)
+            juce::String error;
+            if (!cancel)
             {
+                const auto tmp = cacheDir.getSiblingFile (cacheDir.getFileName() + tmpMark + juce::Uuid().toString());
+                const juce::ScopeGuard cleanUp{ [&tmp] { tmp.deleteRecursively(); } };
                 try
                 {
-                    tmp.deleteRecursively();
-                    ok = saveTransposedStems (*jobSong, semitones, tmp, [raw] (double) { return !raw->cancel.load(); }) &&
-                         !raw->cancel;
+                    // Creating a folder also creates the ones it's in: a song deleted meanwhile mustn't come back.
+                    if (!source->folder.isDirectory()) throw std::runtime_error ("The song's folder is gone");
+                    if (saveTransposedStems (*source, semitones, tmp, [&cancel] (double) { return !cancel.load(); }))
+                    {
+                        const std::lock_guard<std::mutex> lock (cachesLock);
+                        // Another justStem may have made the same ones meanwhile.
+                        if (!cancel && !hasEveryFile (keptDir, cacheDir) &&
+                            !(cacheDir.deleteRecursively() && tmp.moveFileTo (cacheDir)))
+                            throw std::runtime_error ("Can't write " + cacheDir.getFullPathName().toStdString());
+                    }
                 }
-                catch (const std::exception&)
+                catch (const std::bad_alloc&)
                 {
-                    ok = false;
+                    error = "Not enough memory";
                 }
-                if (ok)
+                catch (const std::exception& e)
                 {
-                    dir.deleteRecursively();
-                    ok = tmp.moveFileTo (dir);
+                    error = juce::String::fromUTF8 (e.what());
                 }
-                if (!ok) tmp.deleteRecursively();
             }
-            const auto songFolder = jobSong->folder;
-            raw->finished = true;
+            done = true;
             juce::MessageManager::callAsync (
-                [sh, id, dir, songFolder, ok]
+                [sh, id, error]
                 {
                     const std::lock_guard<std::mutex> lock (sh->mutex);
-                    if (sh->owner != nullptr) sh->owner->finish (id, dir, songFolder, ok);
+                    if (sh->owner != nullptr) sh->owner->finished (id, error);
                 });
         });
     jobs.push_back (std::move (job));
+}
+
+void TransposedFiles::finished (std::uint64_t id, const juce::String& error)
+{
+    if (id != currentId) return; // another song or key was asked for since
+    preparing = false;
+    problem = error;
     if (changed) changed();
+}
+
+void TransposedFiles::cancelJobs()
+{
+    for (auto& job : jobs)
+        job->cancel = true;
+}
+
+void TransposedFiles::joinJobs (bool all)
+{
+    std::erase_if (jobs,
+                   [all] (const auto& job)
+                   {
+                       if (!all && !job->finished) return false;
+                       job->thread.join();
+                       return true;
+                   });
+}
+
+void TransposedFiles::releaseCache()
+{
+    if (cache == juce::File()) return;
+    const std::lock_guard<std::mutex> lock (cachesLock);
+    auto& caches = cachesInUse();
+    if (const auto it = std::find (caches.begin(), caches.end(), cache); it != caches.end()) caches.erase (it);
+    if (!isInUse (cache)) cache.deleteRecursively();
+}
+
+// ============================================================================ the files
+juce::File TransposedFiles::find (const juce::String& name) const
+{
+    for (const auto& dir : { kept, cache })
+        if (dir != juce::File() && dir.getChildFile (name).existsAsFile()) return dir.getChildFile (name);
+    return {};
+}
+
+bool TransposedFiles::isReady() const { return kept != juce::File() && !preparing && hasEveryFile (kept, cache); }
+juce::File TransposedFiles::stemFile (Stem s) const { return find (wav (s)); }
+juce::File TransposedFiles::instrumentalFile() const { return find (wav (instrumentalName)); }
+juce::File TransposedFiles::fullMixFile() const { return find (wav (fullMixName)); }
+juce::File TransposedFiles::midiFile (Stem s) const { return find (mid (s)); }
+
+juce::File TransposedFiles::keep (const juce::File& file)
+{
+    if (cache == juce::File() || file.getParentDirectory() != cache) return file;
+    const auto forGood = kept.getChildFile (file.getFileName());
+    if (!forGood.existsAsFile()) // it is when it was dragged before, or from another justStem
+    {
+        kept.createDirectory();
+        file.moveFileTo (forGood);
+    }
+    if (changed) changed(); // it's in another place now, or it's gone and made again
+    return forGood.existsAsFile() ? forGood : juce::File();
 }
 } // namespace juststem

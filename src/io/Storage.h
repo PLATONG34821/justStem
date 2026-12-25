@@ -18,7 +18,7 @@ struct SavedSong
 };
 
 /** Song folders made by justStem (they contain info.json), newest first. Other files in
-        the stems folder are never listed, so they can't be deleted from here. */
+    the stems folder are never listed, so they can't be deleted from here. */
 std::vector<SavedSong> savedSongs();
 
 /** Total size of the files in a folder (recursively). */

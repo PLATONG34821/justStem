@@ -17,6 +17,11 @@ inline void placeRight (juce::Rectangle<int>& r, juce::Component& c, int w, int 
     c.setBounds (r.removeFromRight (w).withSizeKeepingCentre (w, h));
 }
 
+/** The card of an overlay (Storage, a new version), over the dimmed window. */
+constexpr float overlayRadius = 18.0f;
+inline juce::Colour overlayColour() { return Palette::bgTop.darker (0.25f); }
+void paintOverlay (juce::Graphics&, juce::Rectangle<int> card);
+
 namespace icons
 {
 const juce::Path& note();

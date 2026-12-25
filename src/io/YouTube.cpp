@@ -222,9 +222,11 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
         !result.file.existsAsFile())
     {
         auto msg = errors.trim();
-        if (msg.containsIgnoreCase ("Sign in to confirm") || msg.containsIgnoreCase ("bot"))
+        if (msg.containsIgnoreCase ("not a bot"))
             msg = "YouTube asked to confirm you're not a bot. Try again later, or download the song and drop the file "
                   "in.";
+        else if (msg.containsIgnoreCase ("confirm your age"))
+            msg = "This video is age-restricted. Download the song yourself and drop the file in.";
         else if (msg.containsIgnoreCase ("Requested format is not available"))
             msg = "This video has no AAC audio stream. Download the song yourself and drop the file in.";
         else if (msg.isEmpty())

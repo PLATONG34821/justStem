@@ -94,25 +94,43 @@ juce::File findSavedSong (const juce::String& audioHash, const juce::String& mod
     return {};
 }
 
-void saveSong (const SongResult& song)
+namespace
 {
+enum class FileType
+{
+    flac, // a song folder
+    wav   // for a DAW: opens in every one
+};
+
+/** Writes every stem, the instrumental and the full mix (every stem together) into `dir`. `progress` gets
+    0..1 and returns false to cancel. Returns false if cancelled. Throws std::runtime_error. */
+bool writeStems (const StemMap& stems, const juce::File& dir, FileType type,
+                 const std::function<bool (double)>& progress)
+{
+    int written = 0;
+    const auto write = [&] (const juce::String& name, const StereoAudio& audio)
+    {
+        const double done = (double) written++ / (numStems + 2);
+        if (!progress (done)) return false;
+        if (type == FileType::wav)
+            return writeWav (dir.getChildFile (name + ".wav"), audio, 24, [&] { return progress (done); });
+        writeFlac (dir.getChildFile (name + ".flac"), audio);
+        return true;
+    };
     StereoAudio mix;
     for (auto stem : stemOrder)
     {
-        const auto& s = song.stems.at (stem);
-        writeFlac (song.folder.getChildFile (juce::String (stemFileName (stem))), s);
-        if (stem != Stem::Vocals) addInto (mix, s);
+        const auto& audio = stems.at (stem);
+        if (!write (text::from (stemName (stem)), audio)) return false;
+        if (stem != Stem::Vocals) addInto (mix, audio);
     }
-    writeFlac (song.folder.getChildFile ("instrumental.flac"), mix);
-    addInto (mix, song.stems.at (Stem::Vocals));
-    writeFlac (song.folder.getChildFile ("full mix.flac"), mix);
-    saveInfo (song);
+    if (!write (instrumentalName, mix)) return false;
+    addInto (mix, stems.at (Stem::Vocals));
+    return write (fullMixName, mix);
 }
 
-namespace
-{
 /** The song's MIDI files into `dir`, moved by `semitones`. */
-void saveMidi (const SongResult& song, const juce::File& dir, int semitones)
+void writeMidiFiles (const SongResult& song, const juce::File& dir, int semitones)
 {
     for (const auto& m : midiStems)
         if (const auto from = song.midiFile (m.stem); from.existsAsFile())
@@ -121,35 +139,28 @@ void saveMidi (const SongResult& song, const juce::File& dir, int semitones)
             if (semitones != 0)
                 writeTransposedMidi (from, to, semitones);
             else if (!from.copyFileTo (to))
-                throw std::runtime_error ("Couldn't write " + to.getFullPathName().toStdString());
+                throw std::runtime_error ("Can't write " + to.getFullPathName().toStdString());
         }
+}
+
+void createFolder (const juce::File& dir)
+{
+    if (!dir.createDirectory()) throw std::runtime_error ("Can't create " + dir.getFullPathName().toStdString());
 }
 } // namespace
 
+void saveSong (const SongResult& song)
+{
+    writeStems (song.stems, song.folder, FileType::flac, [] (double) { return true; });
+    if (!saveInfo (song)) throw std::runtime_error ("Can't write " + song.infoFile().getFullPathName().toStdString());
+}
+
 bool copyStems (const SongResult& song, const juce::File& dir, const std::function<bool (double)>& progress)
 {
-    if (!dir.createDirectory()) throw std::runtime_error ("Couldn't create " + dir.getFullPathName().toStdString());
-    // From the stems in memory (the saved ones are FLAC; WAV opens in every DAW).
-    constexpr double files = numStems + 2;
-    StereoAudio mix;
-    for (std::size_t i = 0; i < stemOrder.size(); ++i)
-    {
-        const double p = (double) i / files;
-        if (!progress (p)) return false;
-        const auto stem = stemOrder[i];
-        const auto& s = song.stems.at (stem);
-        if (!writeWav (dir.getChildFile (juce::String (stemWavName (stem))), s, 24, [&] { return progress (p); }))
-            return false;
-        if (stem != Stem::Vocals) addInto (mix, s);
-    }
-    const double pInst = (double) numStems / files;
-    if (!progress (pInst)) return false;
-    if (!writeWav (dir.getChildFile ("instrumental.wav"), mix, 24, [&] { return progress (pInst); })) return false;
-    const double pMix = (double) (numStems + 1) / files;
-    if (!progress (pMix)) return false;
-    addInto (mix, song.stems.at (Stem::Vocals));
-    if (!writeWav (dir.getChildFile ("full mix.wav"), mix, 24, [&] { return progress (pMix); })) return false;
-    saveMidi (song, dir, 0);
+    createFolder (dir);
+    // From the stems in memory: the saved ones are FLACs.
+    if (!writeStems (song.stems, dir, FileType::wav, progress)) return false;
+    writeMidiFiles (song, dir, 0);
     progress (1.0);
     return true;
 }
@@ -157,11 +168,11 @@ bool copyStems (const SongResult& song, const juce::File& dir, const std::functi
 bool saveTransposedStems (const SongResult& song, int semitones, const juce::File& dir,
                           const std::function<bool (double)>& progress)
 {
-    if (!dir.createDirectory()) throw std::runtime_error ("Couldn't create " + dir.getFullPathName().toStdString());
+    createFolder (dir);
 
-    // Drums stay unshifted; the 5 pitched stems are independent, so a few are shifted at once (three
-    // at a time, which keeps the extra memory to three shifted stems). They're written in order on this
-    // thread, which also reports the progress and passes a cancel on to the threads.
+    // Drums stay unshifted. The 5 pitched stems don't depend on each other, so they're shifted three at a
+    // time, leaving cores for the DAW. This thread collects them in order, reports the progress and
+    // passes a cancel on to the threads.
     constexpr std::array<Stem, numStems - 1> pitchedStems{ Stem::Vocals, Stem::Bass, Stem::Guitar, Stem::Piano,
                                                            Stem::Other };
     constexpr std::size_t atOnce = 3;
@@ -211,32 +222,14 @@ bool saveTransposedStems (const SongResult& song, int semitones, const juce::Fil
     // Shifting changes phase relationships and can push stems or mixes past full scale.
     if (!progress (0.9)) return false;
     fitUnderFullScale (shiftedStems);
-
-    StereoAudio mix;
-    constexpr double writeSteps = numStems + 2;
-    for (std::size_t i = 0; i < stemOrder.size(); ++i)
-    {
-        const double p = 0.9 + 0.1 * (double) i / writeSteps;
-        if (!progress (p)) return false;
-        const auto stem = stemOrder[i];
-        if (!writeWav (dir.getChildFile (juce::String (stemWavName (stem))), shiftedStems.at (stem), 24,
-                       [&] { return progress (p); }))
-            return false;
-        if (stem != Stem::Vocals) addInto (mix, shiftedStems.extract (stem).mapped());
-    }
-    const double pInst = 0.9 + 0.1 * (double) numStems / writeSteps;
-    if (!progress (pInst)) return false;
-    if (!writeWav (dir.getChildFile ("instrumental.wav"), mix, 24, [&] { return progress (pInst); })) return false;
-    const double pMix = 0.9 + 0.1 * (double) (numStems + 1) / writeSteps;
-    if (!progress (pMix)) return false;
-    addInto (mix, shiftedStems.extract (Stem::Vocals).mapped());
-    if (!writeWav (dir.getChildFile ("full mix.wav"), mix, 24, [&] { return progress (pMix); })) return false;
-    saveMidi (song, dir, semitones);
+    if (!writeStems (shiftedStems, dir, FileType::wav, [&] (double f) { return progress (0.9 + 0.1 * f); }))
+        return false;
+    writeMidiFiles (song, dir, semitones);
     progress (1.0);
     return true;
 }
 
-void saveInfo (const SongResult& song)
+bool saveInfo (const SongResult& song)
 {
     const auto& a = song.analysis;
     auto info = std::make_unique<juce::DynamicObject>();
@@ -265,7 +258,7 @@ void saveInfo (const SongResult& song)
     info->setProperty ("beats", beats);
     info->setProperty ("firstDownbeat", a.chords.firstDownbeat);
     info->setProperty ("chords", chords);
-    song.infoFile().replaceWithText (juce::JSON::toString (juce::var (info.release())));
+    return song.infoFile().replaceWithText (juce::JSON::toString (juce::var (info.release())));
 }
 
 std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomic<bool>* cancel)
@@ -333,11 +326,17 @@ std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomi
                    [] (const auto& x, const auto& y) { return x.start < y.start; });
     }
 
-    for (auto stem : stemOrder)
-    {
-        if (cancel != nullptr && cancel->load()) throw std::runtime_error ("cancelled");
-        song->stems[stem] = loadAudioFile (song->stemFile (stem));
-    }
+    // The stems don't depend on each other, so they're decoded at the same time: a project opens sooner.
+    std::array<std::future<StereoAudio>, numStems> decoding;
+    for (std::size_t i = 0; i < stemOrder.size(); ++i)
+        decoding[i] = std::async (std::launch::async,
+                                  [cancel, file = song->stemFile (stemOrder[i])]
+                                  {
+                                      if (cancel != nullptr && *cancel) throw std::runtime_error ("cancelled");
+                                      return loadAudioFile (file);
+                                  });
+    for (std::size_t i = 0; i < stemOrder.size(); ++i)
+        song->stems[stemOrder[i]] = decoding[i].get();
     // A stem edited outside justStem (trimmed, or bounced again) can come back shorter or longer than
     // the others: pad them all to the longest, so they still play and export in step.
     std::size_t longest = 0;
@@ -360,7 +359,7 @@ std::shared_ptr<SongResult> loadSong (const juce::File& folder, const std::atomi
             addInto (fullMix, audio);
         try
         {
-            writeFlac (folder.getChildFile ("full mix.flac"), fullMix);
+            writeFlac (song->fullMixFile(), fullMix);
         }
         catch (const std::exception&)
         {

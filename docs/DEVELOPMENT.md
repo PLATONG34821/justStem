@@ -122,7 +122,7 @@ songs or YouTube links from the terminal (see the usage header in [`tools/cli.cp
 
 | What | macOS | Windows | Linux |
 |---|---|---|---|
-| Songs & stems (8 FLACs + `info.json` + optional `.mid`) | `~/Music/justStem/<song title>/` | `%USERPROFILE%\Music\justStem\<song title>\` | `~/Music/justStem/<song title>/` |
+| Songs & stems (8 FLACs + `info.json` + optional `.mid`, and `transposed (+3)` folders with the files dragged in another key) | `~/Music/justStem/<song title>/` | `%USERPROFILE%\Music\justStem\<song title>\` | `~/Music/justStem/<song title>/` |
 | Downloaded HQ & MIDI models | `~/Library/Application Support/justStem/models/` | `%APPDATA%\justStem\models\` | `~/.config/justStem/models/` |
 | `yt-dlp` and `Deno` helpers | `~/Library/Application Support/justStem/bin/` | `%APPDATA%\justStem\bin\` | `~/.config/justStem/bin/` |
 | Core ML compiled model cache | `~/Library/Application Support/justStem/coreml-cache/` | — | — |
@@ -141,8 +141,9 @@ songs or YouTube links from the terminal (see the usage header in [`tools/cli.cp
 ## Under the hood
 
 `Separator` runs 6-stem ONNX models in crossfaded chunks using Core ML on macOS, DirectML on
-Windows, or CPU (Linux and GPU fallback). `ToolInstaller` verifies pinned SHA-256 digests (or
-release `SHA256SUMS`) for downloaded models, `yt-dlp`, and `Deno` over HTTPS before installing them.
+Windows, or CPU (Linux and GPU fallback). `ToolInstaller` downloads over HTTPS and checks every file
+before installing it: the models against SHA-256 digests in the source (`modelAssets`, with the release
+each model is in), `yt-dlp` and `Deno` against the checksums published with their releases.
 
 ### Audio formats
 
@@ -192,10 +193,14 @@ files.
 
 Drag and drop follows the key too: while the song is transposed, `TransposedFiles` (owned by the
 processor, asked for by the editor) renders the same files in the background, after a short pause so
-stepping through keys only renders the last one, into `<song folder>/transposed (+3)`. The drag
-handles of the pitched stems, the full mix, the instrumental and the MIDI are crossed out or dimmed with a
-"preparing" tooltip until it is ready; the drums are always dragged from the song's own file. Only the
-latest key is kept: a new one, or going back to 0, removes the folder.
+stepping through keys only renders the last one. The drag handles are dimmed or crossed out, with a
+"preparing" tooltip, until they are ready. The drums are dragged from there too, because all of a key's
+files are lowered together when one would clip: the song's own drums could be too loud beside them.
+
+The files wait in a cache, `<song folder>/.transposed (+3)`, deleted once no justStem in the process has
+that song at that key. A DAW may go on playing the very file it was given, though, so a file that is
+dragged moves to `<song folder>/transposed (+3)` first (`TransposedFiles::keep`) and stays there as long
+as the song.
 
 ## Third-party licences
 

@@ -6,9 +6,9 @@
 
 namespace juststem
 {
-/** The command-line tools YouTube import needs, downloaded on first use into paths::tools().
-    Each download is checked against the SHA-256 published with the official release.
-    Both are blocking (call from a background thread) and throw std::runtime_error. */
+/** What justStem downloads on first use: the command-line tools YouTube import needs, into paths::tools(), and
+    the AI models. Blocking (call from a background thread); throw std::runtime_error, "cancelled" when
+    `cancel` is set. The tools are checked against the SHA-256 published with the official release. */
 
 /** yt-dlp (the official build for this OS). Lets yt-dlp update itself at most once a day. */
 juce::File ensureYtDlp (const ProgressCallback&, const std::atomic<bool>& cancel);
@@ -16,11 +16,11 @@ juce::File ensureYtDlp (const ProgressCallback&, const std::atomic<bool>& cancel
 /** Deno, the JavaScript runtime yt-dlp needs for YouTube. Refreshed monthly. */
 juce::File ensureDeno (const ProgressCallback&, const std::atomic<bool>& cancel);
 
-/** Download a model file (separation, or MIDI) into `dest` from justStem's GitHub model release
-    if missing, verifying its SHA-256 against SHA256SUMS. */
+/** A model file (separation, or MIDI): downloaded into `dest` from justStem's GitHub model releases if
+    missing, and checked against the SHA-256 in this build. */
 juce::File ensureModel (const juce::File& dest, const ProgressCallback&, const std::atomic<bool>& cancel);
 
-/** A model that is a folder (a Core ML .mlpackage): downloaded as "<name>.zip" by ensureModel, then
+/** Like ensureModel, for a model that is a folder (a Core ML .mlpackage): downloaded as "<name>.zip", then
     unpacked into `dest`. */
 juce::File ensureModelFolder (const juce::File& dest, const ProgressCallback&, const std::atomic<bool>& cancel);
 

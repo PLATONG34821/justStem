@@ -56,8 +56,13 @@ private:
     void saveAll();
     void showStorage();
     void showChords (bool);
-    void copyChords();
-    void copyLog();
+    /** Copies the text; `button` (an icon-only pill) says "Copied" for a moment. */
+    void copyToClipboard (const juce::String& text, juststem::ui::PillButton& button);
+    /** The lower area shows the job's log while working (and after an error), instead of the stems. */
+    bool logShown() const;
+    static constexpr int logLineH = 19;
+    juce::Rectangle<int> logArea() const { return stemsArea.reduced (0, 8); }
+    int maxLogScroll (int lines) const;
     /** The link box (and Choose file / Split) are shown with no song open, while working, or after New song. */
     bool inputShown() const;
     void showInput (bool);

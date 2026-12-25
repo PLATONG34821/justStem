@@ -26,21 +26,13 @@ struct AvDeleter
     template <typename T>
     void operator() (T* ptr) const { Free (&ptr); }
 };
-} // namespace
 
-bool isMp4File (const juce::File& file)
+/** The AAC track of an MP4, or an MP3. */
+DecodedAudio decodeCompressed (const juce::File& file, double maxSeconds, bool mp4)
 {
-    juce::FileInputStream in (file);
-    char header[8]{};
-    return in.openedOk() && in.read (header, 8) == 8 && std::memcmp (header + 4, "ftyp", 4) == 0;
-}
-
-static DecodedAudio decodeCompressed (const juce::File& file, double maxSeconds, bool mp4)
-{
-    const auto fail = [mp4] (const std::string& why)
-    {
-        throw std::runtime_error (std::string (mp4 ? "Couldn't read this M4A file: " : "Couldn't read this MP3 file: ") + why);
-    };
+    av_log_set_level (AV_LOG_QUIET); // what goes wrong is thrown, not printed on the host's console
+    const auto fail = [&file] (const std::string& why)
+    { throw std::runtime_error ("Couldn't read \"" + file.getFileName().toStdString() + "\": " + why); };
     const auto requireSuccess = [&] (int result, const char* action)
     {
         if (result >= 0) return;
@@ -51,8 +43,10 @@ static DecodedAudio decodeCompressed (const juce::File& file, double maxSeconds,
 
     const auto codecId = mp4 ? AV_CODEC_ID_AAC : AV_CODEC_ID_MP3;
     AVFormatContext* input = nullptr;
-    requireSuccess (avformat_open_input (&input, file.getFullPathName().toRawUTF8(), mp4 ? av_find_input_format ("mov") : nullptr, nullptr),
-                    "opening the audio container");
+    const int opened = avformat_open_input (&input, file.getFullPathName().toRawUTF8(),
+                                            mp4 ? av_find_input_format ("mov") : nullptr, nullptr);
+    if (opened == AVERROR_INVALIDDATA) fail ("it's damaged, or not in an audio format justStem supports");
+    requireSuccess (opened, "opening the file");
     const std::unique_ptr<AVFormatContext, AvDeleter<avformat_close_input>> format (input);
 
     const AVStream* stream = nullptr;
@@ -193,11 +187,16 @@ static DecodedAudio decodeCompressed (const juce::File& file, double maxSeconds,
     if (static_cast<double> (out.left.size()) > maxSeconds * out.sampleRate) throw songTooLong (maxSeconds);
     return out;
 }
-DecodedAudio decodeM4a (const juce::File& file, double maxSeconds)
+} // namespace
+
+bool isMp4File (const juce::File& file)
 {
-    return decodeCompressed (file, maxSeconds, true);
+    juce::FileInputStream in (file);
+    char header[8]{};
+    return in.openedOk() && in.read (header, 8) == 8 && std::memcmp (header + 4, "ftyp", 4) == 0;
 }
 
+DecodedAudio decodeM4a (const juce::File& file, double maxSeconds) { return decodeCompressed (file, maxSeconds, true); }
 DecodedAudio decodeMp3 (const juce::File& file, double maxSeconds)
 {
     return decodeCompressed (file, maxSeconds, false);

@@ -50,7 +50,7 @@ private:
         std::vector<storage::SavedSong> songs;
         juce::int64 songsBytes = 0, modelsBytes = 0, cacheBytes = 0, toolsBytes = 0, downloadsBytes = 0;
     };
-    void applyScanResult (const ScanResult&);
+    void showScan (ScanResult);
     void updateButtons();
     void timerCallback() override { stateChanged(); }
     void run() override;
@@ -66,7 +66,7 @@ private:
     bool shownBusy = false, shownBusyHere = false;
     juce::File shownOpenHere;
     juce::Array<juce::File> shownInUse;
-    juce::int64 songsBytes = 0, modelsBytes = 0, cacheBytes = 0, toolsBytes = 0, downloadsBytes = 0;
+    ScanResult scan; // the one shown
 
     PillButton closeButton{ {}, icons::close() }, deleteAllButton{ {}, icons::trash() },
         showFolderButton{ {}, icons::folder() };
@@ -87,5 +87,6 @@ private:
     juce::Rectangle<int> songsHeader, otherArea;
 
     std::atomic<std::uint64_t> scanGeneration{ 0 };
+    const juce::Component::SafePointer<StoragePanel> safeThis{ this }; // for the scan thread to copy
 };
 } // namespace juststem::ui

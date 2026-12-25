@@ -80,7 +80,7 @@ public:
     int getTranspose() const { return transpose; }
     void setTranspose (int semitones)
     {
-        const int clamped = juce::jlimit (-11, 11, semitones);
+        const int clamped = clampTranspose (semitones);
         if (transpose.exchange (clamped) != clamped)
         {
             stemPlayer.setTranspose (clamped);
@@ -126,6 +126,8 @@ public:
     juststem::UpdateCheck& updates() { return *updateCheck; }
 
 private:
+    justStemProcessor (juce::File fastModel, juce::File hqModel, juce::File midiModel, bool allowModelDownload);
+    static int clampTranspose (int semitones) { return juce::jlimit (-11, 11, semitones); } // to any other key
     void startJob (juststem::SongJob::Kind, const juce::String& source, bool fromRestore = false);
     /** Loads the song saved with a restored project, once any running job has ended. */
     void reloadRestored (const juce::File& folder);

@@ -12,6 +12,7 @@
 #include "../src/io/ToolInstaller.h"
 #include "../src/io/UpdateCheck.h"
 #include "../src/io/YouTube.h"
+#include "Check.h"
 #include "cli.h"
 
 #include <juce_core/juce_core.h>
@@ -152,13 +153,6 @@ int separationSelftest (const std::string& model, int seconds, float overlap)
 
 int analysisSelftest()
 {
-    int failures = 0;
-    auto check = [&] (bool ok, const std::string& what)
-    {
-        std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
-        failures += ok ? 0 : 1;
-    };
-
     std::printf ("Loudness\n");
     {
         for (double level : { -23.0, -33.0 })
@@ -671,9 +665,9 @@ int analysisSelftest()
             {
                 error = e.what();
             }
-            check (error == songTooLong().what() || error.starts_with ("Couldn't read this M4A file:"),
-                   std::string (name) + ", claiming 4 billion frames, is refused: \"" + error +
-                       "\"");
+            check (error == songTooLong().what() ||
+                       error.starts_with ("Couldn't read \"" + file.getFileName().toStdString() + "\":"),
+                   std::string (name) + ", claiming 4 billion frames, is refused: \"" + error + "\"");
         }
         file.deleteFile();
     }
@@ -1235,18 +1229,11 @@ int analysisSelftest()
                "PitchShifter::prepare(splitComputation=true) runs without NaNs or silence");
     }
 
-    std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (std::to_string (failures) + " FAILED").c_str());
-    return failures == 0 ? 0 : 1;
+    return finishChecks();
 }
 
 int midiSelftest (const std::string& modelsDir)
 {
-    int failures = 0;
-    auto check = [&] (bool ok, const std::string& what)
-    {
-        std::printf ("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
-        failures += ok ? 0 : 1;
-    };
     const juce::File models (juce::String::fromUTF8 (modelsDir.c_str()));
     std::atomic<bool> cancel{ false };
 
@@ -1390,6 +1377,5 @@ int midiSelftest (const std::string& modelsDir)
         dir.deleteRecursively();
     }
 
-    std::printf ("%s\n", failures == 0 ? "ALL PASSED" : (std::to_string (failures) + " FAILED").c_str());
-    return failures == 0 ? 0 : 1;
+    return finishChecks();
 }

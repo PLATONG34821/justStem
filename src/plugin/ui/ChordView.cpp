@@ -1,4 +1,5 @@
 #include "ChordView.h"
+#include "../Text.h"
 
 namespace juststem::ui
 {
@@ -86,12 +87,12 @@ juce::String ChordView::name (int segment) const
 juce::String ChordView::chartText (const SongResult& s, int transpose)
 {
     const auto& a = s.analysis;
-    auto text = s.title + "\n" + "Key: " + juce::String (a.key.transposed (transpose).name()) +
-                (transpose != 0 ? " (transposed " + juce::String (transpose > 0 ? "+" : "") + juce::String (transpose) +
-                                      " from " + juce::String (a.key.name()) + ")"
-                                : juce::String()) +
-                (a.tempo.bpm > 0 ? "\nTempo: " + juce::String (juce::roundToInt (a.tempo.bpm)) + " BPM\n\n"
-                                 : juce::String ("\n\n"));
+    auto text =
+        s.title + "\n" + "Key: " + juce::String (a.key.transposed (transpose).name()) +
+        (transpose != 0 ? " (transposed " + text::withSign (transpose) + " from " + juce::String (a.key.name()) + ")"
+                        : juce::String()) +
+        (a.tempo.bpm > 0 ? "\nTempo: " + juce::String (juce::roundToInt (a.tempo.bpm)) + " BPM\n\n"
+                         : juce::String ("\n\n"));
     return text + juce::String (chordChart (a.chords, s.durationSeconds, a.key, transpose));
 }
 

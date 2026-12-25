@@ -17,20 +17,10 @@
 #include <locale.h>
 #endif
 
-#ifndef JUSTSTEM_VERSION
-#error "JUSTSTEM_VERSION must be defined (CMakeLists.txt sets it from the project version)"
-#endif
-
 namespace juststem
 {
 namespace
 {
-struct HttpError : std::runtime_error
-{
-    int status;
-    HttpError (int code, const std::string& msg) : std::runtime_error (msg), status (code) {}
-};
-
 std::unique_ptr<juce::InputStream> openHttpsGet (const juce::URL& initialUrl, int& outStatus,
                                                  const std::atomic<bool>& cancel)
 {
@@ -99,8 +89,10 @@ void download (const juce::URL& url, const juce::File& dest, const juce::String&
     int status = 0;
     auto stream = openHttpsGet (url, status, cancel);
     if (stream == nullptr || status != 200)
-        throw HttpError (status, "Download failed (HTTP " + std::to_string (status) +
-                                     "): " + url.toString (false).toStdString());
+        throw std::runtime_error (
+            (status == 0 ? "Can't connect to " + url.getDomain() + " (check your internet connection)"
+                         : "Download failed (HTTP " + juce::String (status) + "): " + url.toString (false))
+                .toStdString());
 
     dest.deleteFile();
     juce::FileOutputStream out (dest);
@@ -126,23 +118,19 @@ void download (const juce::URL& url, const juce::File& dest, const juce::String&
             (total > 0 ? " of " + juce::File::descriptionOfSizeInBytes (total).toStdString() : "") + ")");
 }
 
-void verifyFileDigest (const juce::File& file, const juce::String& expected, const juce::String& name)
+/** Throws unless the file's SHA-256 is `expected`. `name` is what the error calls it. */
+void verifyDigest (const juce::File& file, const juce::String& expected, const juce::String& name)
 {
     juce::FileInputStream in (file);
-    bool ok = false;
     if (in.openedOk())
     {
         juce::BufferedInputStream buffered (in, 65536);
-        ok = juce::SHA256 (buffered).toHexString().equalsIgnoreCase (expected);
+        if (juce::SHA256 (buffered).toHexString().equalsIgnoreCase (expected)) return;
     }
-    if (!ok)
-    {
-        file.deleteFile();
-        throw std::runtime_error (name.toStdString() + " checksum mismatch, download discarded");
-    }
+    throw std::runtime_error (name.toStdString() + " checksum mismatch, download discarded");
 }
 
-/** Throws (and deletes `file`) unless its SHA-256 matches the entry for `name` in the checksum file at `sumsUrl`. */
+/** Throws unless the file's SHA-256 matches the entry for `name` in the checksum file at `sumsUrl`. */
 void verifyChecksum (const juce::File& file, const juce::URL& sumsUrl, const juce::String& name,
                      const std::atomic<bool>& cancel)
 {
@@ -156,44 +144,52 @@ void verifyChecksum (const juce::File& file, const juce::URL& sumsUrl, const juc
         constexpr std::size_t maxSumsBytes = 1024 * 1024;
         for (int n; (n = stream->read (buf, (int) sizeof (buf))) > 0;)
         {
-            if (cancel.load())
-            {
-                file.deleteFile();
-                throw std::runtime_error ("cancelled");
-            }
+            if (cancel.load()) throw std::runtime_error ("cancelled");
             body.write (buf, (std::size_t) n);
             if (body.getDataSize() > maxSumsBytes) break;
         }
         if (body.getDataSize() <= maxSumsBytes) text = body.toUTF8();
     }
     const auto expected = findSha256InSums (text, name);
-    if (expected.isEmpty())
-    {
-        file.deleteFile();
-        throw std::runtime_error ("Couldn't fetch checksums for " + name.toStdString());
-    }
-    verifyFileDigest (file, expected, name);
+    if (expected.isEmpty()) throw std::runtime_error ("Couldn't fetch checksums for " + name.toStdString());
+    verifyDigest (file, expected, name);
 }
 
-juce::String pinnedModelSha256 (const juce::String& fileName)
+/** A model on justStem's GitHub: its file, the release that has it, its SHA-256 and what the download shows. */
+struct ModelAsset
 {
-    struct Pinned
-    {
-        std::string_view name;
-        const char* sha256;
-    };
-    static constexpr Pinned table[]{
-        { model::fast.fileName, "39223515ea0e9cb30d4fa0f52a32f8bcc06c2e8e4f12f09bf74c88c2c3a3009b" },
-        { model::hq.fileName, "b9e29f64ae4e0435a1457b996290f972cca6059f1009b86de417fadce37ff1d6" },
-        { model::midiModelFile, "6d6960ecbce5c3d51051ebc1ebdeec4d3018ea6cfd360fb1ae96359aa7a075a3" },
-        { model::midiFrontEndFile, "5dc0b29fa86b7d57934a17f63abd746094a0923aba1c5407cf88a5a6744dedfc" },
-        { model::midiHeadsFile, "f609f53fbb4df0a2165f941aff1d5a1c1063ba40aaa699365448dca5d9f3544d" },
-        { model::midiCoreMLDownload, "66b50c2c5f6229d366fb3411c0bc71890c5470e49eb48a256213e135cc9f0f5f" },
-    };
-    for (const auto& entry : table)
-        if (fileName == juce::String::fromUTF8 (entry.name.data(), (int) entry.name.size()))
-            return entry.sha256;
-    return {};
+    std::string_view file;
+    const char* release;
+    const char* sha256;
+    const char* step;
+};
+
+constexpr ModelAsset modelAssets[]{
+    { model::fast.fileName, "models-stem", "39223515ea0e9cb30d4fa0f52a32f8bcc06c2e8e4f12f09bf74c88c2c3a3009b",
+      "Downloading AI model" },
+    { model::hq.fileName, "models-stem", "b9e29f64ae4e0435a1457b996290f972cca6059f1009b86de417fadce37ff1d6",
+      "Downloading HQ AI model" },
+    { model::midiModelFile, "models-midi", "6d6960ecbce5c3d51051ebc1ebdeec4d3018ea6cfd360fb1ae96359aa7a075a3",
+      "Downloading MIDI model" },
+    { model::midiFrontEndFile, "models-midi", "5dc0b29fa86b7d57934a17f63abd746094a0923aba1c5407cf88a5a6744dedfc",
+      "Downloading MIDI model" },
+    { model::midiHeadsFile, "models-midi", "f609f53fbb4df0a2165f941aff1d5a1c1063ba40aaa699365448dca5d9f3544d",
+      "Downloading MIDI model" },
+    { model::midiCoreMLDownload, "models-midi", "66b50c2c5f6229d366fb3411c0bc71890c5470e49eb48a256213e135cc9f0f5f",
+      "Downloading MIDI model" },
+};
+
+/** Downloads the model file `name` (one of modelAssets) into `dest` and checks it. */
+void downloadModel (const juce::String& name, const juce::File& dest, const ProgressCallback& progress,
+                    const std::atomic<bool>& cancel)
+{
+    const auto* asset = std::find_if (std::begin (modelAssets), std::end (modelAssets),
+                                      [file = name.toStdString()] (const ModelAsset& m) { return m.file == file; });
+    if (asset == std::end (modelAssets)) throw std::runtime_error ("justStem has no model " + name.toStdString());
+    download (juce::URL ("https://github.com/PLATONG34821/justStem/releases/download/" + juce::String (asset->release) +
+                         "/" + name),
+              dest, asset->step, progress, cancel);
+    verifyDigest (dest, asset->sha256, name);
 }
 
 /** The official release files for this OS and CPU. */
@@ -479,44 +475,12 @@ juce::File ensureModel (const juce::File& dest, const ProgressCallback& progress
 {
     if (dest.existsAsFile()) return dest;
     dest.getParentDirectory().createDirectory();
-
-    const juce::String fileName = dest.getFileName();
-    auto is = [&] (std::string_view name)
-    { return fileName == juce::String::fromUTF8 (name.data(), (int) name.size()); };
-    const juce::String step = is (model::hq.fileName) ? "Downloading HQ AI model"
-                              : is (model::midiModelFile) || is (model::midiHeadsFile) ||
-                                      is (model::midiFrontEndFile) || is (model::midiCoreMLDownload)
-                                  ? "Downloading MIDI model"
-                                  : "Downloading AI model";
-    const juce::String repoBase = "https://github.com/PLATONG34821/justStem/releases/";
-    // models-stem has the separation models, models-midi the MIDI model.
-    const juce::String bases[]{ repoBase + "download/models-stem/", repoBase + "download/models-midi/",
-                                repoBase + "download/v" + juce::String (JUSTSTEM_VERSION) + "/",
-                                repoBase + "latest/download/" };
-    const juce::String pinned = pinnedModelSha256 (fileName);
-
     const auto tmp = scratchFor (dest, ".part");
     const juce::ScopeGuard deleteTmp{ [&tmp] { tmp.deleteFile(); } };
-    for (size_t i = 0; i < std::size (bases); ++i)
-    {
-        try
-        {
-            download (juce::URL (bases[i] + fileName), tmp, step, progress, cancel);
-            if (pinned.isNotEmpty())
-                verifyFileDigest (tmp, pinned, fileName);
-            else
-                verifyChecksum (tmp, juce::URL (bases[i] + "SHA256SUMS"), fileName, cancel);
-            break;
-        }
-        catch (const HttpError& e)
-        {
-            if (i + 1 < std::size (bases) && e.status == 404) continue;
-            throw;
-        }
-    }
+    downloadModel (dest.getFileName(), tmp, progress, cancel);
     // Another plug-in may have finished installing the same model meanwhile.
     if (!replaceFileAtomically (tmp, dest) && !dest.existsAsFile())
-        throw std::runtime_error ("Can't install " + fileName.toStdString());
+        throw std::runtime_error ("Can't install " + dest.getFileName().toStdString());
     return dest;
 }
 
@@ -525,46 +489,18 @@ juce::File ensureModelFolder (const juce::File& dest, const ProgressCallback& pr
     if (dest.isDirectory()) return dest;
     const auto zip = scratchFor (dest, ".zip.part");
     const auto unpackDir = scratchFor (dest, ".unpack");
-    // The zip isn't needed once unpacked.
     const juce::ScopeGuard cleanup{ [&]
                                     {
                                         zip.deleteFile();
                                         unpackDir.deleteRecursively();
                                     } };
-
-    // Download the pinned zip under the official asset name ("transkun_piano.mlpackage.zip"), staged to a
-    // unique per-call file so concurrent ensureModelFolder() calls never unlink each other's archive.
-    const juce::String fileName = dest.getFileName() + ".zip";
-    const juce::String pinned = pinnedModelSha256 (fileName);
-    const juce::String bases[]{
-        "https://github.com/PLATONG34821/justStem/releases/download/models-midi/",
-        "https://github.com/PLATONG34821/justStem/releases/download/v" + juce::String (JUSTSTEM_VERSION) + "/",
-        "https://github.com/PLATONG34821/justStem/releases/latest/download/"
-    };
-    for (size_t i = 0; i < std::size (bases); ++i)
-    {
-        try
-        {
-            download (juce::URL (bases[i] + fileName), zip, "Downloading MIDI model", progress, cancel);
-            if (pinned.isNotEmpty())
-                verifyFileDigest (zip, pinned, fileName);
-            else
-                verifyChecksum (zip, juce::URL (bases[i] + "SHA256SUMS"), fileName, cancel);
-            break;
-        }
-        catch (const HttpError& e)
-        {
-            if (i + 1 < std::size (bases) && e.status == 404) continue;
-            throw;
-        }
-    }
-
-    unpackDir.createDirectory();
+    unpackDir.createDirectory(); // and paths::models(), where the zip goes too
+    downloadModel (dest.getFileName() + ".zip", zip, progress, cancel);
     extractZipSafe (zip, unpackDir);
-    if (!unpackDir.getChildFile (dest.getFileName()).isDirectory())
-        throw std::runtime_error ("Couldn't unpack " + fileName.toStdString());
+    const auto unpacked = unpackDir.getChildFile (dest.getFileName());
+    if (!unpacked.isDirectory()) throw std::runtime_error ("Couldn't unpack " + dest.getFileName().toStdString());
     // Another plug-in may have finished installing the same model meanwhile.
-    if (!unpackDir.getChildFile (dest.getFileName()).moveFileTo (dest) && !dest.isDirectory())
+    if (!unpacked.moveFileTo (dest) && !dest.isDirectory())
         throw std::runtime_error ("Can't install " + dest.getFileName().toStdString());
     return dest;
 }

@@ -40,8 +40,8 @@ void writeMidi (const juce::File& file, const Transcription& notes, double bpm, 
     left out. Throws std::runtime_error. */
 void writeTransposedMidi (const juce::File& from, const juce::File& to, int semitones);
 
-/** A short description of a file's format for logs, e.g. "MP3, 48 kHz, stereo", from its header only.
-    Just the format name when the header can't be read here (M4A). */
+/** A short description of a file's format for logs, e.g. "WAV, 48 kHz, stereo, 24-bit", from its header only.
+    Just the format's name for the ones FFmpeg decodes ("M4A (AAC)", "MP3"). */
 juce::String describeAudioFile (const juce::File& file);
 
 /** Wildcard of the formats loadAudioFile can read, e.g. "*.wav;*.mp3;...". */

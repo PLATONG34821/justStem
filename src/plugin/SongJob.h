@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../io/AppPaths.h"
 #include "SongResult.h"
 
 #include <juce_core/juce_core.h>
@@ -64,6 +65,8 @@ private:
     /** Like setStatus, but the gauge counts down from `expectedSeconds` until the next setStatus. */
     void setTimedStatus (const juce::String& step, double expectedSeconds);
     void addLog (const juce::String& line);
+    /** Shows a download's steps as this job's. */
+    const ProgressCallback onStep = [this] (const juce::String& step, double fraction) { setStatus (step, fraction); };
     SongResultPtr process();
     /** MIDI of the song's pitched stems (model::midiStems) it doesn't have yet, into its folder. */
     void makeMidi (const SongResult&);

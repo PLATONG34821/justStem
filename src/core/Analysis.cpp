@@ -293,8 +293,6 @@ TempoResult detectTempo (const std::vector<float>& x, int sr)
 }
 
 // ------------------------------------------------------------------------------------ loudness
-
-
 LoudnessResult measureLoudness (const std::vector<float>& left, const std::vector<float>& right, int sr)
 {
     LoudnessResult result;
@@ -352,6 +350,7 @@ LoudnessResult measureLoudness (const std::vector<float>& left, const std::vecto
         result.truePeakDb = peakDb (std::max (peakL, peakR));
     return result;
 }
+
 // ------------------------------------------------------------------------------------ whole song
 namespace
 {
@@ -423,35 +422,35 @@ ChordResult songChords (const SongParts& parts, const ChordPeaks& peaks, const s
     const double length = (double) parts.drums.size() / sampleRate;
     return detectChordsOnBeats (peaks, length, trackBeats (onsets, length, sampleRate, bpm), sampleRate, bpm, key);
 }
-} // namespace
 
-SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness)
+/** All but the loudness. The key comes from everything except the drums; tempo and beats from the drums (from
+    the other instruments when there are none); the chords from the chord instruments and the bass.
+    The slow steps don't depend on each other, so they run at the same time (the results are the same as one
+    after another). */
+SongAnalysis analyzeParts (const SongParts& parts)
 {
-    const SongParts parts ({}, stems);
     auto onsets = std::async (std::launch::async, [&] { return rhythmOnsets (parts); });
     auto key = std::async (std::launch::async, [&] { return detectKey (parts.nonDrums, sampleRate); });
     const auto peaks = chordPeaks (parts.harmonic, parts.bass, sampleRate);
     const auto rhythm = onsets.get();
-    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), loudness, {} };
+    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), {}, {} };
     a.chords = songChords (parts, peaks, rhythm, a.tempo.bpm, a.key);
+    return a;
+}
+} // namespace
+
+SongAnalysis analyzeSong (const StemMap& stems, LoudnessResult loudness)
+{
+    auto a = analyzeParts ({ {}, stems });
+    a.loudness = loudness;
     return a;
 }
 
 SongAnalysis analyzeSong (const StereoAudio& mix, const StemMap& stems)
 {
-    // Key from everything except drums; tempo and beats from the drums (from the other instruments
-    // when there are none); loudness from the original mix; chords from the chord instruments and
-    // the bass. Without stems, all of them use the mix.
-    // The slow steps don't depend on each other, so they run at the same time (the results are the
-    // same as one after another).
-    const SongParts parts (mix, stems);
-    auto onsets = std::async (std::launch::async, [&] { return rhythmOnsets (parts); });
-    auto key = std::async (std::launch::async, [&] { return detectKey (parts.nonDrums, sampleRate); });
     auto loudness = std::async (std::launch::async, [&] { return measureLoudness (mix.left, mix.right, sampleRate); });
-    const auto peaks = chordPeaks (parts.harmonic, parts.bass, sampleRate);
-    const auto rhythm = onsets.get();
-    SongAnalysis a{ key.get(), tempoFromOnsets (rhythm, sampleRate), loudness.get(), {} };
-    a.chords = songChords (parts, peaks, rhythm, a.tempo.bpm, a.key);
+    auto a = analyzeParts ({ mix, stems });
+    a.loudness = loudness.get();
     return a;
 }
 
