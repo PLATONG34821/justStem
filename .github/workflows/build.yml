@@ -164,7 +164,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ffmpeg-prebuilt
-          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/FFmpeg.cmake') }}
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/FFmpeg.cmake', 'cmake/SuitePlatform.cmake') }}
 
       - name: Configure
         shell: bash
@@ -198,7 +198,7 @@ jobs:
           for bin in "$a/VST3/justStem.vst3/Contents/x86_64-win/justStem.vst3" "$a/Standalone/justStem.exe"; do
             test -f "$bin"
             deps="$(dumpbin //dependents "$bin")"
-            if printf '%s\n' "$deps" | grep -iqE "msvcp140|vcruntime140"; then
+            if grep -iqE "msvcp140|vcruntime140" <<<"$deps"; then
               echo "::error::$bin still needs the Visual C++ runtime"; exit 1
             fi
           done
@@ -208,6 +208,21 @@ jobs:
             done
           done
           echo "justStem links the runtime in; ONNX Runtime has its runtime DLLs beside it"
+
+      # A library built for a newer macOS than the README and the installer promise wouldn't load there.
+      - name: Check the oldest macOS supported (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          min=$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:.*=//p' build/CMakeCache.txt)
+          find build/justStem_artefacts/Release \( -path '*/MacOS/*' -o -name '*.dylib' \) -type f | while read -r bin; do
+            needs=$(vtool -show-build "$bin" | awk '$1 == "minos" { print $2 }')
+            if [ "$(printf '%s\n' "$min" "$needs" | sort -V | tail -1)" != "$min" ]; then
+              echo "::error::$bin needs macOS $needs, but justStem says $min"; exit 1
+            fi
+          done
+          echo "justStem runs on macOS $min and later"
 
       # Core ML compiles each model the first time it runs (minutes in the UI test); the compiled model is
       # keyed by the model's contents, so one from an earlier run is reused.
@@ -376,6 +391,7 @@ jobs:
           ver="${GITHUB_REF_NAME#v}"
           ver_xml=$(printf '%s' "$ver" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
           cmake_ver=$(sed -n 's/^project(justStem VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          min_macos=$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:.*=//p' build/CMakeCache.txt)
           out="$PWD/release"
           stage="$PWD/build/pkg-stage"
           rm -rf "$stage"
@@ -449,6 +465,7 @@ jobs:
               <title>justStem $ver_xml</title>
               <options customize="always" require-scripts="false" hostArchitectures="arm64"/>
               <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
+              <volume-check><allowed-os-versions><os-version min="$min_macos"/></allowed-os-versions></volume-check>
               <choices-outline>
                   <line choice="vst3"/>
                   <line choice="au"/>
@@ -527,7 +544,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Checksums, so downloads can be checked (see the README's Install section).
-          (cd release && sha256sum *.zip *.pkg ffmpeg-*.tar.xz > SHA256SUMS && cat SHA256SUMS)
+          (cd release && sha256sum -- *.zip *.pkg ffmpeg-*.tar.xz > SHA256SUMS && cat SHA256SUMS)
           ls -l release
           pre=(); case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac # v0.0.3-ci-test
           gh release create "$GITHUB_REF_NAME" release/*.zip release/*.pkg release/ffmpeg-*.tar.xz release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft "${pre[@]}" \
@@ -576,7 +593,7 @@ jobs:
               python scripts/prepare_demucs_onnx.py htdemucs_6s_fp16weights.onnx release/htdemucs_6s_opt.onnx
               python scripts/prepare_roformer_onnx.py bs_roformer_sw_6stem_fp16.onnx release/bs_roformer_sw_6stem_opt.onnx ;;
           esac
-          (cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
       - name: Publish model release
         if: steps.exists.outputs.yes != 'true'
         env:

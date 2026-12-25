@@ -7,57 +7,6 @@
 
 namespace juststem::ui
 {
-/** The centre dial: a 270° arc (blue gradient) around a big thin number, with a caption above
-    and a unit below. With `slots` set, the arc is split into that many positions and only the
-    active one is lit (for values that aren't amounts, like the key's place on the Camelot wheel). */
-class Gauge final : public juce::Component
-{
-public:
-    struct State
-    {
-        double fraction = -1;           // arc fill 0..1; < 0: no arc (idle)
-        int slots = 0, activeSlot = -1; // slots > 0: light one position instead of filling
-        juce::String value = "--", unit, caption;
-        bool operator== (const State& o) const
-        {
-            return juce::exactlyEqual (fraction, o.fraction) && slots == o.slots && activeSlot == o.activeSlot &&
-                   value == o.value && unit == o.unit && caption == o.caption;
-        }
-    };
-    /** Repaints only when something changed (it's set many times a second while working). */
-    void set (State s)
-    {
-        if (s == state) return;
-        state = std::move (s);
-        setTitle ((state.caption + ": " + state.value + " " + state.unit).trim()); // what a screen reader says
-        repaint();
-    }
-    void paint (juce::Graphics&) override;
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
-    {
-        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
-    }
-
-    /** Vertical centres of the caption, value and unit lines, in the gauge's own coordinates,
-        so text beside the gauge can line up with them. */
-    struct Lines
-    {
-        float caption, value, unit;
-    };
-    Lines lines() const;
-
-private:
-    /** Where everything goes, for paint() and lines(). */
-    struct Layout
-    {
-        float size;
-        juce::Rectangle<float> outer, disc, caption, value, unit;
-    };
-    Layout layout() const;
-
-    State state;
-};
-
 /** Text the editor paints itself (tempo, loudness), for screen readers: an invisible component over it,
     which lets the mouse through. Its title is the text. */
 class ReadoutText final : public juce::Component
@@ -68,14 +17,6 @@ public:
     {
         return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
     }
-};
-
-/** One segment of a segmented control: spaced uppercase text, a filled pill when selected (toggle state). */
-class TabButton final : public juce::Button
-{
-public:
-    explicit TabButton (const juce::String& name) : juce::Button (name) {}
-    void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
 /** Round button with a filled icon (play / pause). */

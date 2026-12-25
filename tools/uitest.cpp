@@ -649,6 +649,7 @@ int main (int argc, char** argv)
     check (panel != nullptr, "Storage panel opens");
     if (panel != nullptr)
     {
+        pumpUntil ([panel] { return panel->hasScanned(); }, 30000);
         snapshot (*editor, outDir.getChildFile ("4-storage.png"));
         check (panel->about.contains (JUSTSTEM_VERSION), "Storage shows the version: " + panel->about);
         const auto saved = juststem::storage::savedSongs();

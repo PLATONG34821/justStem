@@ -67,28 +67,20 @@ justStemProcessor::justStemProcessor (juce::File fastModel, juce::File hqModel, 
 justStemProcessor::~justStemProcessor()
 {
     std::unique_ptr<ui::StemExport> detachedExport;
-    {
-        const std::lock_guard<std::mutex> lock (callbackGuard->mutex);
-        const juce::ScopedLock sl (instancesLock);
-        callbackGuard->alive = false;
-        SongJob::abandon (std::move (job)); // put in abandonedJobs before removing from instances or unlocking
-        instances.removeFirstMatchingValue (this);
-        detachedExport = std::move (stemExport);
-    }
+    messageBridge.stop (
+        [&]
+        {
+            const juce::ScopedLock sl (instancesLock);
+            SongJob::abandon (std::move (job)); // put in abandonedJobs before removing from instances or unlocking
+            instances.removeFirstMatchingValue (this);
+            detachedExport = std::move (stemExport);
+        });
     if (detachedExport != nullptr)
     {
         // AlertWindow inside ThreadWithProgressWindow must be destroyed on the message thread; hosts may
         // destroy processors on a worker thread.
-        if (auto* mm = juce::MessageManager::getInstanceWithoutCreating();
-            mm != nullptr && mm->isThisTheMessageThread())
-            detachedExport.reset();
-        else
-        {
-            pinPluginBinary();
-            detachedExport->cancel();
-            auto* raw = detachedExport.release();
-            if (!juce::MessageManager::callAsync ([raw] { delete raw; })) delete raw;
-        }
+        if (!juce::MessageManager::existsAndIsCurrentThread()) detachedExport->cancel();
+        MessageBridge::deleteOnMessageThread (std::move (detachedExport));
     }
 }
 
@@ -130,35 +122,36 @@ void justStemProcessor::startJob (SongJob::Kind kind, const juce::String& source
 {
     if (job != nullptr) return;
     error.clear();
-    auto guard = callbackGuard;
+    auto gate = messageBridge.gate();
     job = std::make_unique<SongJob> (
         kind, source, getHQ() ? hqModelFile : fastModelFile, getMidi() ? midiModelFile : juce::File(),
-        [this, guard, fromRestore] (SongResultPtr result, juce::String err) -> bool
+        [this, gate, fromRestore] (SongResultPtr result, juce::String err) -> bool
         {
             std::unique_ptr<SongJob> finishedJob;
             juce::File nextRestore;
-            {
-                const std::lock_guard<std::mutex> lock (guard->mutex);
-                if (!guard->alive) return false;
-                if (job != nullptr) lastLog = job->log();
-                finishedJob = std::move (job);
+            const bool handled = gate.run (
+                [&]
                 {
-                    // Whatever the outcome, only a restore still queued is pending now (a failed Reload must not
-                    // keep replacing the open song's folder in the saved state).
-                    const juce::ScopedLock sl (songLock);
-                    if (result != nullptr) song = result;
-                    pendingFolder = restoredFolder;
-                }
-                if (result != nullptr)
-                {
-                    stemPlayer.setSong (song);
-                    if (!fromRestore) notifyHostStateChanged();
-                }
-                else if (err != "cancelled")
-                    error = err;
-                sendChangeMessage();
-                nextRestore = std::exchange (restoredFolder, {});
-            }
+                    if (job != nullptr) lastLog = job->log();
+                    finishedJob = std::move (job);
+                    {
+                        // Whatever the outcome, only a restore still queued is pending now (a failed Reload must not
+                        // keep replacing the open song's folder in the saved state).
+                        const juce::ScopedLock sl (songLock);
+                        if (result != nullptr) song = result;
+                        pendingFolder = restoredFolder;
+                    }
+                    if (result != nullptr)
+                    {
+                        stemPlayer.setSong (song);
+                        if (!fromRestore) notifyHostStateChanged();
+                    }
+                    else if (err != "cancelled")
+                        error = err;
+                    sendChangeMessage();
+                    nextRestore = std::exchange (restoredFolder, {});
+                });
+            if (!handled) return false;
             finishedJob.reset();
             if (nextRestore != juce::File()) reloadRestored (nextRestore);
             return true;
@@ -176,14 +169,9 @@ void justStemProcessor::exportStems (const juce::File& dest, juce::Component* ed
         s = song;
     }
     if (s == nullptr || stemExport != nullptr) return;
-    auto guard = callbackGuard;
+    auto gate = messageBridge.gate();
     stemExport = ui::startSaveStems (std::move (s), getTranspose(), dest, editor,
-                                     [this, guard]
-                                     {
-                                         const std::lock_guard<std::mutex> lock (guard->mutex);
-                                         if (!guard->alive) return;
-                                         stemExport.reset();
-                                     });
+                                     [this, gate] { gate.run ([this] { stemExport.reset(); }); });
 }
 
 void justStemProcessor::reloadRestored (const juce::File& folder)
@@ -292,12 +280,9 @@ void justStemProcessor::setStateInformation (const void* data, int size)
         }
         if (folder == juce::File())
         {
-            auto guard = callbackGuard;
-            juce::MessageManager::callAsync (
-                [this, guard]
+            messageBridge.post (
+                [this]
                 {
-                    const std::lock_guard<std::mutex> lock (guard->mutex);
-                    if (!guard->alive) return;
                     restoredFolder = juce::File();
                     if (job != nullptr) job->cancel();
                     {
@@ -312,12 +297,9 @@ void justStemProcessor::setStateInformation (const void* data, int size)
         }
         else if (!sameSong)
         {
-            auto guard = callbackGuard;
-            juce::MessageManager::callAsync (
-                [this, guard, folder]
+            messageBridge.post (
+                [this, folder]
                 {
-                    const std::lock_guard<std::mutex> lock (guard->mutex);
-                    if (!guard->alive) return;
                     // Deleted, or the project came from another computer: say so rather than opening empty.
                     if (folder.isDirectory())
                         reloadRestored (folder);

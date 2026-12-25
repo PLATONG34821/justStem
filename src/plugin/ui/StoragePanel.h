@@ -35,6 +35,8 @@ public:
     void refresh();
     /** Call when the plug-in's state changes: refreshes only if being busy or the songs in use changed. */
     void stateChanged();
+    /** False until the disk has been read once: the panel shows no sizes or song count until then. */
+    bool hasScanned() const { return scan.generation != 0; }
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;

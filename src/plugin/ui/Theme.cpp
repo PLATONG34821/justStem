@@ -1,7 +1,5 @@
 #include "Theme.h"
 
-#include <BinaryData.h>
-
 namespace juststem::ui
 {
 juce::Colour Palette::forStem (int i)
@@ -155,131 +153,29 @@ const juce::Path& split()
 }
 } // namespace icons
 
-// ---------------------------------------------------------------------------- pill button
-// The text and the icon both scale with the button's height.
-static constexpr float pillScale = 0.42f, pillIconGap = 8.0f;
-static juce::Font pillFont (int height) { return capsFont (std::min (12.0f, (float) height * pillScale)); }
-static float pillIconSize (int height) { return std::min (14.0f, std::round ((float) height * pillScale)); }
-
-int PillButton::idealWidth (int height) const
-{
-    if (getButtonText().isEmpty()) return height;
-    const auto f = pillFont (height);
-    const float textW = juce::GlyphArrangement::getStringWidth (f, getButtonText().toUpperCase());
-    const float iconW = icon.isEmpty() ? 0.0f : pillIconSize (height) + pillIconGap;
-    return (int) std::ceil (textW + iconW) + 2 * juce::jmax (14, height / 2);
-}
-
 // ---------------------------------------------------------------------------- look and feel
-DashboardLookAndFeel::DashboardLookAndFeel()
+const ButtonMetrics buttonMetrics{ .pillScale = 0.42f,
+                                   .pillMaxText = 12.0f,
+                                   .pillIconGap = 8.0f,
+                                   .pillMinPadding = 14,
+                                   .pillPaddingTrim = 0,
+                                   .toggleText = 11.0f,
+                                   .toggleGap = 8.0f,
+                                   .toggleTextRight = true, // on the window margin
+                                   .tabText = 11.0f,
+                                   .tabInset = 3.0f };
+
+StemLookAndFeel::StemLookAndFeel()
 {
-    setColour (juce::ResizableWindow::backgroundColourId, Palette::bgBottom);
-    setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     setColour (juce::TextButton::buttonOnColourId, Palette::text);
-    setColour (juce::TextButton::textColourOffId, Palette::text);
-    setColour (juce::TextButton::textColourOnId, Palette::bgBottom);
     setColour (juce::TextEditor::textColourId, Palette::text);
     setColour (juce::TextEditor::highlightColourId, Palette::accentFrom.withAlpha (0.6f));
     setColour (juce::CaretComponent::caretColourId, Palette::text);
-    setColour (juce::Label::textColourId, Palette::text);
-    setColour (juce::ToggleButton::textColourId, Palette::dim);
-    setColour (juce::TooltipWindow::backgroundColourId, Palette::bgTop);
-    setColour (juce::TooltipWindow::textColourId, Palette::text);
     setColour (juce::ScrollBar::thumbColourId, juce::Colours::white.withAlpha (0.16f));
     setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
 }
 
-juce::Typeface::Ptr DashboardLookAndFeel::getTypefaceForFont (const juce::Font& f)
-{
-    // Fonts created without a typeface (TextEditor, tooltips, ...) use Inter too.
-    if (f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName())
-        return typeface (f.isBold() ? Weight::SemiBold : Weight::Regular);
-    return LookAndFeel_V4::getTypefaceForFont (f);
-}
-
-void DashboardLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& base,
-                                                 bool over, bool down)
-{
-    const auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    const float radius = r.getHeight() * 0.5f; // pill
-    auto fill = b.getToggleState() ? b.findColour (juce::TextButton::buttonOnColourId) : base;
-    if (!b.isEnabled()) fill = fill.withMultipliedAlpha (0.4f);
-    g.setColour (fill);
-    g.fillRoundedRectangle (r, radius);
-    if (!b.getToggleState() && base.getAlpha() < 40)
-    {
-        g.setColour (Palette::panelBorder.withMultipliedAlpha (over ? 2.5f : 1.6f));
-        g.drawRoundedRectangle (r, radius, 1.0f);
-    }
-    if (down)
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.06f));
-        g.fillRoundedRectangle (r, radius);
-    }
-}
-
-juce::Font DashboardLookAndFeel::getTextButtonFont (juce::TextButton&, int height) { return pillFont (height); }
-
-void DashboardLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
-{
-    const auto f = getTextButtonFont (b, b.getHeight());
-    g.setFont (f);
-    auto c = b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId);
-    if (!b.isEnabled()) c = c.withMultipliedAlpha (0.4f);
-    g.setColour (c);
-    const auto text = b.getButtonText().toUpperCase();
-
-    auto* pill = dynamic_cast<PillButton*> (&b);
-    if (pill == nullptr || pill->getIcon().isEmpty())
-    {
-        g.drawText (text, b.getLocalBounds(), juce::Justification::centred, false);
-        return;
-    }
-    // Icon then text, centred together.
-    const float h = (float) b.getHeight(), iconS = std::round (pillIconSize (b.getHeight()) * pill->iconScale);
-    const float textW = text.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (f, text);
-    const float gap = text.isEmpty() ? 0.0f : pillIconGap;
-    const float x = std::round (((float) b.getWidth() - (iconS + gap + textW)) * 0.5f);
-    drawIcon (g, pill->getIcon(), { x, std::round ((h - iconS) * 0.5f), iconS, iconS }, c);
-    if (textW > 0)
-    {
-        g.setColour (c);
-        g.drawText (text, juce::Rectangle<float> (x + iconS + gap, 0.0f, textW + 4.0f, h),
-                    juce::Justification::centredLeft, false);
-    }
-}
-
-static juce::Font toggleFont() { return capsFont (11.0f); }
-
-void DashboardLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool, bool)
-{
-    // A small switch, then the label.
-    auto r = b.getLocalBounds().toFloat();
-    auto sw = r.removeFromLeft (30.0f).withSizeKeepingCentre (28.0f, 16.0f);
-    const bool on = b.getToggleState();
-    const float alphaMul = b.isEnabled() ? 1.0f : 0.35f;
-    g.setColour ((on ? Palette::accentTo.withAlpha (0.85f) : juce::Colours::white.withAlpha (0.10f))
-                     .withMultipliedAlpha (alphaMul));
-    g.fillRoundedRectangle (sw, 8.0f);
-    g.setColour ((on ? Palette::bgBottom : Palette::dim).withMultipliedAlpha (alphaMul));
-    g.fillEllipse (on ? sw.getRight() - 14.0f : sw.getX() + 2.0f, sw.getY() + 2.0f, 12.0f, 12.0f);
-    g.setColour ((on ? Palette::text : Palette::dim).withMultipliedAlpha (alphaMul));
-    const auto f = toggleFont();
-    g.setFont (f);
-    // Right-aligned, nudged by the letter spacing after the last letter, so the label ends flush with the
-    // button's right edge (which the editor puts on the window margin).
-    g.drawText (b.getButtonText().toUpperCase(),
-                r.withTrimmedLeft (8.0f).translated (f.getHeight() * capsTracking, 0.0f),
-                juce::Justification::centredRight, false);
-}
-
-int DashboardLookAndFeel::toggleWidth (const juce::ToggleButton& b)
-{
-    return 38 +
-           (int) std::ceil (juce::GlyphArrangement::getStringWidth (toggleFont(), b.getButtonText().toUpperCase()));
-}
-
-void DashboardLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
+void StemLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
                                              juce::Slider::SliderStyle, juce::Slider& s)
 {
     // A thin line with a small knob (the seek bar).
@@ -292,19 +188,19 @@ void DashboardLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, in
     g.fillEllipse (pos - 5.0f, cy - 5.0f, 10.0f, 10.0f);
 }
 
-void DashboardLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&)
+void StemLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&)
 {
     g.setColour (juce::Colours::black.withAlpha (0.22f));
     g.fillRoundedRectangle (0.0f, 0.0f, (float) w, (float) h, (float) h * 0.5f);
 }
 
-void DashboardLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor& e)
+void StemLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor& e)
 {
     g.setColour (e.hasKeyboardFocus (true) ? Palette::accentTo.withAlpha (0.6f) : Palette::panelBorder);
     g.drawRoundedRectangle (0.5f, 0.5f, (float) w - 1.0f, (float) h - 1.0f, (float) h * 0.5f, 1.0f);
 }
 
-void DashboardLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int w, int h,
+void StemLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int w, int h,
                                           bool vertical, int thumbStart, int thumbSize, bool over, bool down)
 {
     // Just a thin rounded thumb, brighter while hovered or dragged.

@@ -3,10 +3,12 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <optional>
+
 /** The just look, shared by every plug-in: a dark automotive-dashboard style. Charcoal gradient with a
     diagonal glass sheen, translucent panels with hairline borders, thin type (Inter, embedded so it's the
     same on every OS), Phosphor thin line icons, and colour used only as small accents.
-    Each plug-in's Theme.h adds its own colours, icons, buttons and LookAndFeel on top. */
+    ThemeButtons.h has the buttons and LookAndFeel; each plug-in's Theme.h adds its own colours and icons. */
 namespace juststem::ui
 {
 struct BasePalette
@@ -14,6 +16,7 @@ struct BasePalette
     static inline const juce::Colour bgTop{ 0xff2c2d30 }, bgBottom{ 0xff141517 }, panelFill{ 0x0bffffff },
         panelBorder{ 0x1affffff }, hairline{ 0x14ffffff }, text{ 0xffeeeeef }, dim{ 0xff9a9ca1 }, faint{ 0xff5f6268 },
         accentFrom{ 0xff2c5a99 }, accentTo{ 0xffa8cbf2 }, // the blue gauge arc
+        live{ 0xff7cc4fa },                               // what the plug-in itself is moving right now
         highlight{ 0xffffd23f },                          // small yellow accents (solo)
         warn{ 0xffe9a23b }, bad{ 0xffe5534b };
 };
@@ -58,8 +61,32 @@ inline int baselineFor (const juce::Font& f, juce::Rectangle<int> row)
     return juce::roundToInt ((float) row.getCentreY() + baselineOffset (f));
 }
 
+/** What goes between two facts on one line ("124 BPM · half 62"). */
+const juce::String& dot();
+
 /** Charcoal gradient + diagonal glass sheen. */
 void paintBackground (juce::Graphics&, juce::Rectangle<int> area);
+
+/** A translucent card with a hairline border. */
+void paintPanel (juce::Graphics&, juce::Rectangle<int> area, float radius = 12.0f);
+
+/** The dark pill behind a row of tabs. */
+void paintTabsBox (juce::Graphics&, juce::Rectangle<int> area);
+
+/** The dials (Gauge, Knob) are 270° arcs, from bottom left clockwise to bottom right, filled with a diagonal
+    gradient. */
+constexpr float dialStart = -0.75f * juce::MathConstants<float>::pi, dialEnd = -dialStart;
+constexpr float dialAngle (float proportion) { return dialStart + proportion * (dialEnd - dialStart); }
+inline juce::ColourGradient dialGradient (juce::Rectangle<float> r, juce::Colour from, juce::Colour to)
+{
+    return { from, r.getBottomLeft(), to, r.getTopRight(), false };
+}
+
+/** The product's name in the top bar: "just" in light type, then `name` ("Comp") in bold. The bounds centre it on
+    `centreX`; without a `baseline` it's centred vertically too. */
+juce::Rectangle<int> wordmarkBounds (const juce::String& name, juce::Rectangle<int> row, int centreX);
+void paintWordmark (juce::Graphics&, const juce::String& name, juce::Rectangle<int> bounds,
+                    std::optional<int> baseline = {});
 
 /** Icons as filled shapes in a 0..1 box (draw them with drawIcon): Phosphor Icons (MIT, phosphoricons.com),
     Light weight unless noted. */

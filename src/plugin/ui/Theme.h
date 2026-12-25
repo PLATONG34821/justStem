@@ -1,8 +1,8 @@
 #pragma once
 
-#include "ThemeCore.h"
+#include "ThemeButtons.h"
 
-/** justStem's colours, icons, buttons and LookAndFeel, on top of the shared just look (ThemeCore.h). */
+/** justStem's colours and icons, on top of the shared just look (ThemeCore.h). */
 namespace juststem::ui
 {
 struct Palette : BasePalette
@@ -40,45 +40,17 @@ const juce::Path& drive(); // storage: a stack of disks
 const juce::Path& paste(); // clipboard
 } // namespace icons
 
-/** The usual pill button, with an optional line icon before its text (icon only when the text is empty). */
-class PillButton final : public juce::TextButton
+/** The shared look, plus the seek bar, the link box and the Storage list's scroll bar. */
+class StemLookAndFeel final : public DashboardLookAndFeel
 {
 public:
-    explicit PillButton (const juce::String& text = {}, juce::Path iconPath = {})
-        : juce::TextButton (text), icon (std::move (iconPath))
-    {
-    }
-    const juce::Path& getIcon() const { return icon; }
-    /** Width that fits the icon and text at `height` (a circle when there's no text). */
-    int idealWidth (int height) const;
-    /** Draw the icon larger (or smaller) than usual, e.g. for the round buttons inside the link box. */
-    float iconScale = 1.0f;
-
-private:
-    juce::Path icon;
-};
-
-class DashboardLookAndFeel final : private FontCacheOwner, public juce::LookAndFeel_V4
-{
-public:
-    DashboardLookAndFeel();
-    juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
-    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
-    juce::Font getTextButtonFont (juce::TextButton&, int height) override;
-    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
-    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
+    StemLookAndFeel();
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float min, float max,
                            juce::Slider::SliderStyle, juce::Slider&) override;
-    int getSliderThumbRadius (juce::Slider&) override
-    {
-        return 5;
-    } // the seek knob; keeps the track close to its bounds
+    int getSliderThumbRadius (juce::Slider&) override { return 5; } // keeps the seek track close to its bounds
     void fillTextEditorBackground (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbStart,
                         int thumbSize, bool over, bool down) override;
-
-    /** Pixel width of a ToggleButton's switch plus its label. */
-    static int toggleWidth (const juce::ToggleButton&);
 };
 } // namespace juststem::ui

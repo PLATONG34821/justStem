@@ -15,7 +15,7 @@ function(juststem_add_archive)
             "set(ZLIB_FOUND TRUE)\nset(ZLIB_INCLUDE_DIR \"${zlib_SOURCE_DIR};${zlib_BINARY_DIR}\")\nset(ZLIB_LIBRARIES zlibstatic)\n")
         file(WRITE "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/zlib-config-version.cmake"
             "set(PACKAGE_VERSION 1.3.2)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
-        set(JUSTSTEM_ZLIB_LICENSE "${zlib_SOURCE_DIR}/LICENSE" PARENT_SCOPE)
+        juststem_license("${zlib_SOURCE_DIR}/LICENSE" zlib-LICENSE.txt)
     endif()
 
     set(BUILD_SHARED_LIBS OFF)
@@ -31,7 +31,7 @@ function(juststem_add_archive)
         EXCLUDE_FROM_ALL)
     FetchContent_MakeAvailable(libarchive)
     target_compile_definitions(archive_static INTERFACE LIBARCHIVE_STATIC)
-    set(JUSTSTEM_ARCHIVE_LICENSE "${libarchive_SOURCE_DIR}/COPYING" PARENT_SCOPE)
+    juststem_license("${libarchive_SOURCE_DIR}/COPYING" libarchive-LICENSE.txt)
 endfunction()
 
 juststem_add_archive()

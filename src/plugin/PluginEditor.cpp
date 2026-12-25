@@ -10,16 +10,6 @@ namespace
 {
 constexpr int windowW = 900, windowH = 620, margin = 28, gaugeSize = 204;
 
-// The "justStem" wordmark (light "just", bold "Stem") and the song title share the top bar's baseline.
-juce::Font wordmarkLight() { return font (Weight::Light, 23.0f, 0.01f); }
-juce::Font wordmarkBold() { return font (Weight::SemiBold, 23.0f, 0.01f); }
-int wordmarkWidth()
-{
-    return (int) std::ceil (juce::GlyphArrangement::getStringWidth (wordmarkLight(), "just") +
-                            juce::GlyphArrangement::getStringWidth (wordmarkBold(), "Stem"));
-}
-int topBaseline (juce::Rectangle<int> row) { return baselineFor (SongTitle::textFont(), row); }
-
 /** A readout: small caption, big light value, one dim line under it, each on the matching line of the
     gauge beside it (`lines` in editor coordinates). */
 void paintReadout (juce::Graphics& g, juce::Rectangle<int> r, Gauge::Lines lines, const juce::String& caption,
@@ -215,9 +205,7 @@ void justStemEditor::resized()
 
     // Top bar: song title (or the link box) on the left, "justStem" centred over the gauge, buttons on the right.
     auto top = r.removeFromTop (40);
-    topRow = top;
-    wordmarkArea =
-        juce::Rectangle<int> (wordmarkWidth() + 4, top.getHeight()).withCentre ({ getWidth() / 2, top.getCentreY() });
+    wordmarkArea = wordmarkBounds ("Stem", top, getWidth() / 2);
     storageButton.setBounds (top.removeFromRight (40));
     top.removeFromRight (10);
     if (updateButton.isVisible())
@@ -346,18 +334,8 @@ void justStemEditor::paint (juce::Graphics& g)
     const bool busy = proc.isBusy();
     const auto song = visibleSong();
 
-    // "justStem", on the song title's baseline (see SongTitle).
-    const int baseline = topBaseline (topRow);
     if (!wordmarkArea.isEmpty())
-    {
-        const int x = wordmarkArea.getX() + 2;
-        g.setColour (Palette::text.withAlpha (0.85f));
-        g.setFont (wordmarkLight());
-        g.drawSingleLineText ("just", x, baseline);
-        g.setFont (wordmarkBold());
-        g.drawSingleLineText (
-            "Stem", x + juce::roundToInt (juce::GlyphArrangement::getStringWidth (wordmarkLight(), "just")), baseline);
-    }
+        paintWordmark (g, "Stem", wordmarkArea, baselineFor (SongTitle::textFont(), wordmarkArea)); // like the title
     // An error, in red in the free space above TEMPO (while working, progress is on the gauge and in the log).
     if (!busy && proc.lastError().isNotEmpty())
     {
@@ -385,8 +363,7 @@ void justStemEditor::paint (juce::Graphics& g)
         // short, or no beat).
         if (a.tempo.bpm > 0)
             paintReadout (g, tempoArea, lines, "TEMPO", text::bpm (a.tempo.bpm) + " BPM",
-                          "half " + text::bpm (a.tempo.bpm / 2) + juce::String::fromUTF8 ("  \xc2\xb7  ") + "double " +
-                              text::bpm (a.tempo.bpm * 2),
+                          "half " + text::bpm (a.tempo.bpm / 2) + dot() + "double " + text::bpm (a.tempo.bpm * 2),
                           juce::Justification::centredLeft, true);
         else
             paintReadout (g, tempoArea, lines, "TEMPO", "--", "not found", juce::Justification::centredLeft, false);
@@ -394,8 +371,7 @@ void justStemEditor::paint (juce::Graphics& g)
                               ? juce::String (*a.loudness.truePeakDb, 1) + " dBTP"
                               : "peak " + juce::String (a.loudness.samplePeakDb, 1) + " dBFS";
         if (a.loudness.loudnessRangeLu)
-            loudDetail += juce::String::fromUTF8 ("  \xc2\xb7  ") +
-                          juce::String (*a.loudness.loudnessRangeLu, 1) + " LU LRA";
+            loudDetail += dot() + juce::String (*a.loudness.loudnessRangeLu, 1) + " LU LRA";
         paintReadout (g, loudArea, lines, "LOUDNESS", juce::String (a.loudness.integratedLufs, 1) + " LUFS",
                       loudDetail, juce::Justification::centredRight, true);
     }
@@ -405,13 +381,7 @@ void justStemEditor::paint (juce::Graphics& g)
         paintReadout (g, loudArea, lines, "LOUDNESS", "--", "", juce::Justification::centredRight, false);
     }
 
-    if (rows[numStems]->isVisible())
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.035f));
-        g.fillRoundedRectangle (mixesBox.toFloat(), 10.0f);
-        g.setColour (Palette::panelBorder);
-        g.drawRoundedRectangle (mixesBox.toFloat().reduced (0.5f), 10.0f, 1.0f);
-    }
+    if (rows[numStems]->isVisible()) paintPanel (g, mixesBox, 10.0f);
 
     // The lower area shows the stems, or the processing log while working (and after an error).
     const bool showLog = logShown();
@@ -424,13 +394,7 @@ void justStemEditor::paint (juce::Graphics& g)
             g.drawText (showLog ? "LOG" : "STEMS", stemsHeader, juce::Justification::centredLeft, false);
     }
     else
-    {
-        const auto pill = tabsArea.toFloat().reduced (0.5f);
-        g.setColour (juce::Colours::black.withAlpha (0.22f));
-        g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-        g.setColour (Palette::panelBorder.withMultipliedAlpha (1.6f));
-        g.drawRoundedRectangle (pill, pill.getHeight() * 0.5f, 1.0f);
-    }
+        paintTabsBox (g, tabsArea);
     if (transposeUp.isVisible())
     {
         const int t = proc.getTranspose();
@@ -761,8 +725,7 @@ void justStemEditor::showStorage()
         [this] { return proc.isBusy(); }, &justStemProcessor::songsInUse, &justStemProcessor::anyBusy);
     storagePanel->about = juce::String ("justStem ") + JUSTSTEM_VERSION;
     if (proc.wrapperType != juce::AudioProcessor::wrapperType_Undefined) // tools/uitest: no format
-        storagePanel->about << juce::String::fromUTF8 ("  \xc2\xb7  ")
-                            << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType);
+        storagePanel->about << dot() << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType);
     storagePanel->onClose = [this]
     {
         juce::MessageManager::callAsync (

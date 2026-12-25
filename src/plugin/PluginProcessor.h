@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../io/UpdateCheck.h"
+#include "MessageBridge.h"
 #include "SongJob.h"
 #include "StemPlayer.h"
 #include "TransposedFiles.h"
@@ -9,7 +10,6 @@
 
 #include <atomic>
 #include <memory>
-#include <mutex>
 
 namespace juststem::ui
 {
@@ -152,12 +152,7 @@ private:
     std::atomic<bool> midi{ false };
     std::atomic<int> restoringState{ 0 };
     juce::SharedResourcePointer<juststem::UpdateCheck> updateCheck;
-    struct CallbackGuard
-    {
-        std::mutex mutex;
-        bool alive = true;
-    };
-    std::shared_ptr<CallbackGuard> callbackGuard = std::make_shared<CallbackGuard>();
+    juststem::MessageBridge messageBridge;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (justStemProcessor)
 };

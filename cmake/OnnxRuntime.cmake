@@ -92,6 +92,9 @@ else() # Linux
     set(ort_dl_libs ${CMAKE_DL_LIBS})
 endif()
 
+juststem_license("${pkg}/LICENSE" ONNX-Runtime-LICENSE.txt)
+juststem_license("${pkg}/ThirdPartyNotices.txt" ONNX-Runtime-ThirdPartyNotices.txt)
+
 # Loaded explicitly from the plug-in's own bundle via ORT_API_MANUAL_INIT (see OrtRuntime.cpp), so
 # another plug-in or DAW shipping a different onnxruntime in the same process never collides with ours.
 set_target_properties(onnxruntime::onnxruntime PROPERTIES

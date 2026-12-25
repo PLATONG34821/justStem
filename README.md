@@ -73,7 +73,7 @@ version tag; nothing about you or your songs is sent). Set `JUSTSTEM_NO_UPDATE_C
 
 | Platform | Formats | Tested / CI |
 |---|---|---|
-| **macOS** (macOS 12+, Apple Silicon) | VST3, AU, Standalone (Core ML GPU) | Builds, unit/UI/host tests, `pluginval` (strictness 10), and `auval` on macOS 15 (CI) |
+| **macOS** (macOS 14+, Apple Silicon) | VST3, AU, Standalone (Core ML GPU) | Builds, unit/UI/host tests, `pluginval` (strictness 10), and `auval` on macOS 15 (CI) |
 | **Windows** (Windows 10 1903+, x64) | VST3, Standalone (DirectML GPU or CPU) | Builds, unit/UI/host tests, and `pluginval` (strictness 10) on Windows Server 2022 (CI) |
 | **Linux** (x64, glibc) | VST3, Standalone (CPU) | Builds, unit/UI/host tests, and `pluginval` (strictness 10) on Ubuntu 24.04 (CI) |
 

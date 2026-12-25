@@ -6,7 +6,7 @@
 
 - **All OSes:** CMake ≥ 3.28, Ninja, GNU Make, a C++20 compiler, and Python 3.12 (for preparing ONNX models;
   `onnxruntime` wheels target 3.12).
-- **macOS:** Xcode command-line tools (Apple Silicon `arm64`, macOS 12+ deployment target).
+- **macOS:** Xcode command-line tools (Apple Silicon `arm64`, macOS 14+ deployment target required by ONNX Runtime).
 - **Windows:** Visual Studio 2022 (run commands from a Developer Command Prompt, x64) and MSYS2
   with GNU Make (`pacman -S make`). For an MSYS2 installation outside `C:/msys64`, set `JUSTSTEM_MSYS2_ROOT` in CMake.
 - **Linux:** GCC or Clang, `libcurl4-openssl-dev`, and JUCE's system packages (see the apt list in
@@ -108,14 +108,14 @@ songs or YouTube links from the terminal (see the usage header in [`tools/cli.cp
 
 | Path | Purpose |
 |---|---|
-| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Dsp.*`, `Resampler.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.mm`). Plain C++ + ONNX Runtime (plus `r8brain`, `libebur128`, Signalsmith), no JUCE. |
+| `src/core/` | Separation, DSP, analysis, chords, pitch shifting, and MIDI (`Audio.h`, `Pitch.h`, `Fft.h`, `Dsp.*`, `Resampler.*`, `OrtRuntime.*`, `Separator.*`, `Analysis.*`, `Chords.*`, `PitchShift.*`, `Transcriber.*`, `CoreMLNet.*`). Plain C++ + ONNX Runtime (plus `r8brain`, `libebur128`, Signalsmith), no JUCE. |
 | `src/io/` | Audio file I/O and downloads using JUCE (`AudioFiles.*`, `M4aDecoder.*`, `YouTube.*`, `ToolInstaller.*`, `Storage.*`, `UpdateCheck.*`, `AppPaths.h`, `SupportPaths.h`). |
-| `src/plugin/` | AudioProcessor, editor, background jobs, stem player, and UI (`PluginProcessor.*`, `PluginEditor.*`, `SongJob.*`, `SongResult.*`, `StemPlayer.*`, `Text.h`, `ui/*`). |
+| `src/plugin/` | AudioProcessor, editor, message bridge, background jobs, stem player, transposed drag-export cache, and UI (`PluginProcessor.*`, `PluginEditor.*`, `MessageBridge.h`, `SongJob.*`, `SongResult.*`, `StemPlayer.*`, `TransposedFiles.*`, `Text.h`, `ui/*` including shared `ThemeCore.*`, `ThemeButtons.*`, `Gauge.*`). |
 | `tools/` | Developer executables, not shipped (`cli.cpp`, `selftest.cpp`, `uitest.cpp`, `host_test.cpp`, `Check.h`, `UiTest.h`). |
 | `scripts/` | Model fetching and ONNX / Core ML preparation (`fetch_model.sh`, `prepare_demucs_onnx.py`, `prepare_roformer_onnx.py`, `prepare_transkun_coreml.py`, `requirements.txt`). |
 | `resources/` | Embedded Inter fonts (`fonts/*.ttf`) and font/icon licences (`fonts/OFL-LICENSE.txt`, `icons/PHOSPHOR-LICENSE.txt`). |
 | `docs/` | This guide and the README screenshots (`docs/screenshots/*.png`). |
-| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `FFmpeg.cmake`, `Archive.cmake`, `Flac.cmake`, `Packaging.cmake`, `SuiteCli.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
+| `cmake/` | Dependency and bundle packaging (`OnnxRuntime.cmake`, `FFmpeg.cmake`, `Archive.cmake`, `Flac.cmake`, `Packaging.cmake`, `SuitePlatform.cmake`, `SuitePackaging.cmake`, `SuiteCli.cmake`, `SuiteSetup.cmake`, `SuiteTargets.cmake`). |
 | `.github/` | CI workflows for building, testing, signing/notarizing, packaging, and `justAudio` sync (`build.yml`, `notify-justaudio.yml`). |
 
 ## Where files go
@@ -228,9 +228,11 @@ as the song.
 
 ## Shared files
 
-Common suite files (such as `UpdateCheck.*`, `SupportPaths.h`, `tools/Check.h`, `tools/UiTest.h`,
-`tools/host_test.cpp`, `cmake/SuiteSetup.cmake`, `cmake/SuiteTargets.cmake`, `.editorconfig`,
-`.clang-format`, and `.github/workflows/notify-justaudio.yml`) come from
+Common suite files (such as `MessageBridge.h`, `UpdateCheck.*`, `SupportPaths.h`, `ThemeCore.*`,
+`ThemeButtons.*`, `Gauge.*`, `tools/Check.h`, `tools/UiTest.h`, `tools/host_test.cpp`,
+`cmake/SuitePlatform.cmake`, `cmake/SuiteSetup.cmake`, `cmake/SuiteTargets.cmake`,
+`cmake/SuitePackaging.cmake`, `cmake/SuiteCli.cmake`, `.editorconfig`, `.clang-format`, and
+`.github/workflows/notify-justaudio.yml`) come from
 [`justAudio/shared/`](https://github.com/PLATONG34821/justAudio/tree/main/shared). Edit the
 canonical copy there, run `python3 shared/sync.py` from `justAudio`, and verify with
 `python3 shared/sync.py --check` before committing. See

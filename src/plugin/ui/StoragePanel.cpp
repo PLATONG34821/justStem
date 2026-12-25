@@ -396,16 +396,17 @@ void StoragePanel::paint (juce::Graphics& g)
     g.setColour (Palette::dim);
     g.setFont (font (Weight::Regular, 13.0f));
     const auto used = scan.songsBytes + scan.modelsBytes + scan.cacheBytes + scan.toolsBytes + scan.downloadsBytes;
-    g.drawSingleLineText (size (used) + " used", top.getX() + 130, baseline);
+    if (hasScanned()) g.drawSingleLineText (size (used) + " used", top.getX() + 130, baseline);
     g.setColour (Palette::faint);
     g.setFont (font (Weight::Regular, 12.0f));
     g.drawSingleLineText (about, top.getRight() - btn - 16, baseline, juce::Justification::right);
 
     g.setColour (Palette::dim);
     g.setFont (capsFont());
-    g.drawText ("SONGS   " + juce::String (rows.size()) + "   " + size (scan.songsBytes), songsHeader,
+    const auto songsShown = juce::String (rows.size()) + "   " + size (scan.songsBytes);
+    g.drawText ("SONGS   " + (hasScanned() ? songsShown : juce::String()), songsHeader,
                 juce::Justification::centredLeft, false);
-    if (rows.isEmpty())
+    if (hasScanned() && rows.isEmpty())
     {
         g.setColour (Palette::faint);
         g.setFont (font (Weight::Light, 15.0f));
@@ -439,8 +440,8 @@ void StoragePanel::paint (juce::Graphics& g)
         auto row = other.removeFromTop (otherRowH).withTrimmedRight (100);
         g.setColour (Palette::text);
         g.setFont (font (Weight::Regular, 13.5f));
-        g.drawText (juce::String (item.name) + "   " + size (item.bytes), row.removeFromTop (22).withTrimmedTop (2),
-                    juce::Justification::bottomLeft, false);
+        g.drawText (juce::String (item.name) + "   " + (hasScanned() ? size (item.bytes) : juce::String()),
+                    row.removeFromTop (22).withTrimmedTop (2), juce::Justification::bottomLeft, false);
         g.setColour (Palette::faint);
         g.setFont (font (Weight::Regular, 11.5f));
         g.drawText (item.note, row, juce::Justification::topLeft, false);

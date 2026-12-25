@@ -51,7 +51,7 @@ if(JUSTSTEM_FFMPEG_PREBUILT AND EXISTS "${JUSTSTEM_FFMPEG_PREBUILT}/COPYING.GPLv
             message(FATAL_ERROR "JUSTSTEM_FFMPEG_PREBUILT is missing ${lib}")
         endif()
     endforeach()
-    set(JUSTSTEM_FFMPEG_LICENSE "${ffmpeg_install}/COPYING.GPLv3")
+    juststem_license("${ffmpeg_install}/COPYING.GPLv3" FFmpeg-COPYING.GPLv3)
     message(STATUS "Linking the prebuilt FFmpeg in ${ffmpeg_install}")
 else()
     # ExternalProject uses the binary directory as its working directory before
@@ -87,7 +87,7 @@ else()
         LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON LOG_OUTPUT_ON_FAILURE ON)
 
     ExternalProject_Get_Property(juststem_ffmpeg_build SOURCE_DIR)
-    set(JUSTSTEM_FFMPEG_LICENSE "${SOURCE_DIR}/COPYING.GPLv3")
+    juststem_license("${SOURCE_DIR}/COPYING.GPLv3" FFmpeg-COPYING.GPLv3)
 endif()
 
 add_library(juststem_ffmpeg INTERFACE)

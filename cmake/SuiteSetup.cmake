@@ -23,11 +23,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architecture")
-endif()
-
 include(FetchContent)
 # JUCE 8.0.15 (pinned SHA-256, matching sibling project justStem).
 FetchContent_Declare(JUCE
