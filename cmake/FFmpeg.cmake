@@ -22,6 +22,9 @@ exec "$@"
 ]=]
         @ONLY NEWLINE_STYLE LF)
     set(ffmpeg_shell "${ffmpeg_sh}" "${CMAKE_BINARY_DIR}/ffmpeg-run.sh")
+    # Use MSYS2's own shell (avoiding Git-for-Windows sh/awk cross-runtime backslash mangling) and
+    # skip per-file .d generation (not needed for a fresh ExternalProject build; halves MSVC compile time).
+    set(ffmpeg_make_args SHELL=/usr/bin/sh CCDEP=: CXXDEP=: ASDEP=: HOSTCCDEP=:)
     set(ffmpeg_platform --toolchain=msvc --arch=x86_64 --disable-x86asm
         "--extra-cflags=$<IF:$<CONFIG:Debug>,-MTd,-MT>")
     set(ffmpeg_prefix "")
@@ -30,6 +33,7 @@ else()
     find_program(ffmpeg_sh sh REQUIRED)
     find_program(ffmpeg_make NAMES gmake make REQUIRED)
     set(ffmpeg_shell)
+    set(ffmpeg_make_args)
     set(ffmpeg_prefix lib)
     set(ffmpeg_suffix ".a")
     if(APPLE)
@@ -96,8 +100,8 @@ else()
             --disable-avdevice --disable-avfilter --disable-swscale
             --enable-demuxer=mov,mp3 --enable-decoder=aac,mp3float --enable-protocol=file
             ${ffmpeg_platform}
-        BUILD_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r -j${ffmpeg_jobs}
-        INSTALL_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r install
+        BUILD_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r -j${ffmpeg_jobs} ${ffmpeg_make_args}
+        INSTALL_COMMAND ${ffmpeg_shell} "${ffmpeg_make}" -r ${ffmpeg_make_args} install
         INSTALL_BYPRODUCTS ${ffmpeg_libraries}
         LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON LOG_OUTPUT_ON_FAILURE ON)
 
