@@ -14,7 +14,14 @@ if(MSVC)
     set(JUSTSTEM_MSYS2_ROOT "C:/msys64" CACHE PATH "MSYS2 used to build FFmpeg with MSVC")
     find_program(ffmpeg_sh bash HINTS "${JUSTSTEM_MSYS2_ROOT}/usr/bin" NO_DEFAULT_PATH REQUIRED)
     find_program(ffmpeg_make make HINTS "${JUSTSTEM_MSYS2_ROOT}/usr/bin" NO_DEFAULT_PATH REQUIRED)
-    set(ffmpeg_shell "${ffmpeg_sh}" -c [=[export PATH="$PATH:/usr/bin" && exec "$@"]=] --)
+    # Keep quotes out of ExternalProject_Add's generated command scripts by running via a tiny wrapper.
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/ffmpeg-run.sh"
+        CONTENT [=[#!/bin/sh
+export PATH="$PATH:/usr/bin"
+exec "$@"
+]=]
+        @ONLY NEWLINE_STYLE LF)
+    set(ffmpeg_shell "${ffmpeg_sh}" "${CMAKE_BINARY_DIR}/ffmpeg-run.sh")
     set(ffmpeg_platform --toolchain=msvc --arch=x86_64 --disable-x86asm
         "--extra-cflags=$<IF:$<CONFIG:Debug>,-MTd,-MT>")
     set(ffmpeg_prefix "")
