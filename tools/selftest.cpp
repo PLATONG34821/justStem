@@ -1073,6 +1073,17 @@ int analysisSelftest()
                    normalizeYouTubeLink ("youtube.com/watch?v=dQw4w9WgXcQ") == "https://youtube.com/watch?v=dQw4w9WgXcQ" &&
                    normalizeYouTubeLink ("https://evil.youtube.com/watch?v=abc").isEmpty(),
                "YouTube validator accepts valid @handle/youtu.be/bare links and normalizes scheme");
+        check (normalizeYouTubeLink ("https://www.youtube.com/watch?v=hX9S94XsySk&list=RDhX9S94XsySk&start_radio=1") ==
+                       "https://www.youtube.com/watch?v=hX9S94XsySk" &&
+                   normalizeYouTubeLink ("https://www.youtube.com/watch?list=PL123&v=hX9S94XsySk&index=4") ==
+                       "https://www.youtube.com/watch?v=hX9S94XsySk" &&
+                   normalizeYouTubeLink ("https://music.youtube.com/watch?v=hX9S94XsySk&list=RDAMVMhX9S94XsySk") ==
+                       "https://music.youtube.com/watch?v=hX9S94XsySk" &&
+                   normalizeYouTubeLink ("https://youtu.be/hX9S94XsySk?list=RDhX9S94XsySk&start_radio=1") ==
+                       "https://youtu.be/hX9S94XsySk" &&
+                   normalizeYouTubeLink ("https://www.youtube.com/playlist?list=PL123") ==
+                       "https://www.youtube.com/playlist?list=PL123",
+               "YouTube normalizer strips radio/mix/playlist query params on single videos while keeping pure playlists");
     }
 
     std::printf ("Storage symlink & boundary safety\n");

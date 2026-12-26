@@ -66,7 +66,50 @@ juce::String normalizeYouTubeLink (const juce::String& text)
     const auto pathAndQuery = end >= 0 ? afterScheme.substring (end) : juce::String();
     if (pathAndQuery.isEmpty() || pathAndQuery == "/" || pathAndQuery.startsWithIgnoreCase ("/redirect"))
         return {};
-    return t;
+
+    // Drop any #fragment and split path / query.
+    const int hashPos = pathAndQuery.indexOfChar ('#');
+    const auto withoutFrag = hashPos >= 0 ? pathAndQuery.substring (0, hashPos) : pathAndQuery;
+    const int queryPos = withoutFrag.indexOfChar ('?');
+    const auto path = queryPos >= 0 ? withoutFrag.substring (0, queryPos) : withoutFrag;
+    const auto query = queryPos >= 0 ? withoutFrag.substring (queryPos + 1) : juce::String();
+    if (path.isEmpty() || (path == "/" && query.isEmpty())) return {};
+
+    // When a link already names a single video, strip playlist/radio query parameters (list, start_radio, index, rv)
+    // so yt-dlp fetches that track directly instead of rejecting or traversing a YouTube Mix / Radio tab.
+    if (query.isNotEmpty())
+    {
+        auto params = juce::StringArray::fromTokens (query, "&", "");
+        params.removeEmptyStrings();
+        auto hasNonEmptyVideoId = [&]
+        {
+            for (const auto& p : params)
+            {
+                const int eq = p.indexOfChar ('=');
+                if (eq > 0 && p.substring (0, eq).equalsIgnoreCase ("v") && p.substring (eq + 1).isNotEmpty())
+                    return true;
+            }
+            return false;
+        };
+        const bool isSingleVideo = (host == "youtu.be" && path.length() > 1) ||
+                                   (path.equalsIgnoreCase ("/watch") && hasNonEmptyVideoId()) ||
+                                   path.startsWithIgnoreCase ("/shorts/") || path.startsWithIgnoreCase ("/live/") ||
+                                   path.startsWithIgnoreCase ("/embed/");
+        if (isSingleVideo)
+        {
+            juce::StringArray kept;
+            for (const auto& p : params)
+            {
+                const int eq = p.indexOfChar ('=');
+                const auto key = (eq >= 0 ? p.substring (0, eq) : p).toLowerCase();
+                if (key == "list" || key == "start_radio" || key == "index" || key == "rv") continue;
+                kept.add (p);
+            }
+            const auto rebuilt = kept.joinIntoString ("&");
+            return "https://" + authority + path + (rebuilt.isNotEmpty() ? ("?" + rebuilt) : juce::String());
+        }
+    }
+    return "https://" + authority + withoutFrag;
 }
 
 bool isYouTubeLink (const juce::String& text) { return normalizeYouTubeLink (text).isNotEmpty(); }
@@ -115,7 +158,7 @@ DownloadedAudio downloadYouTubeAudio (const juce::String& link, const ProgressCa
         "--playlist-items",
         "1",
         "--ies",
-        "youtube",
+        "youtube,youtube:tab",
         "--encoding",
         "utf-8",
         // Too long (or live, with no length): refused before anything is downloaded; yt-dlp exits with 101.
