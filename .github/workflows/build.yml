@@ -261,7 +261,11 @@ jobs:
           else
             printf '%s  pv.zip\n' "${{ matrix.pluginval_sha256 }}" | shasum -a 256 -c -
           fi
-          unzip -oq pv.zip -d pv
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -oq pv.zip -d pv
+          else
+            mkdir -p pv && (cd pv && cmake -E tar xf ../pv.zip)
+          fi
           PV="pv/${{ matrix.pv }}"
           chmod +x "$PV" || true
           RUN=""

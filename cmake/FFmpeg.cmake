@@ -54,14 +54,22 @@ if(JUSTSTEM_FFMPEG_PREBUILT AND EXISTS "${JUSTSTEM_FFMPEG_PREBUILT}/COPYING.GPLv
     juststem_license("${ffmpeg_install}/COPYING.GPLv3" FFmpeg-COPYING.GPLv3)
     message(STATUS "Linking the prebuilt FFmpeg in ${ffmpeg_install}")
 else()
-    # ExternalProject uses the binary directory as its working directory before
-    # running configure, so create the per-configuration directories up front.
-    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
-        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${config}")
-    endforeach()
-    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ffmpeg-build/${CMAKE_BUILD_TYPE}")
+    # ExternalProject runs file(MAKE_DIRECTORY ...) on BINARY_DIR and INSTALL_DIR at configure time
+    # without evaluating $<CONFIG> (which is illegal in Windows paths). Use concrete directories instead.
+    get_property(ffmpeg_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(ffmpeg_multi_config)
+        set(ffmpeg_build_dir "${CMAKE_BINARY_DIR}/ffmpeg-build")
+        set(ffmpeg_install "${CMAKE_BINARY_DIR}/ffmpeg-install")
+    else()
+        set(ffmpeg_config "${CMAKE_BUILD_TYPE}")
+        if(NOT ffmpeg_config)
+            set(ffmpeg_config "Release")
+        endif()
+        set(ffmpeg_build_dir "${CMAKE_BINARY_DIR}/ffmpeg-build/${ffmpeg_config}")
+        set(ffmpeg_install "${CMAKE_BINARY_DIR}/ffmpeg-install/${ffmpeg_config}")
+    endif()
+    file(MAKE_DIRECTORY "${ffmpeg_build_dir}")
 
-    set(ffmpeg_install "${CMAKE_BINARY_DIR}/ffmpeg-install/$<CONFIG>")
     set(ffmpeg_libraries "")
     foreach(component avformat avcodec swresample avutil)
         list(APPEND ffmpeg_libraries "${ffmpeg_install}/lib/${ffmpeg_prefix}${component}${ffmpeg_suffix}")
@@ -73,7 +81,7 @@ else()
         URL "https://ffmpeg.org/releases/${JUSTSTEM_FFMPEG_ARCHIVE}"
         URL_HASH SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
         DOWNLOAD_EXTRACT_TIMESTAMP FALSE
-        BINARY_DIR "${CMAKE_BINARY_DIR}/ffmpeg-build/$<CONFIG>"
+        BINARY_DIR "${ffmpeg_build_dir}"
         INSTALL_DIR "${ffmpeg_install}"
         CONFIGURE_COMMAND ${ffmpeg_shell} "${ffmpeg_sh}" <SOURCE_DIR>/configure --prefix=<INSTALL_DIR>
             --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3
